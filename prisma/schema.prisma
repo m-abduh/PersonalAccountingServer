@@ -1,0 +1,147 @@
+﻿generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AccountType { BANK CASH E_WALLET OTHER }
+enum AccountStatus { ACTIVE INACTIVE }
+enum TransactionType { INCOME EXPENSE TRANSFER }
+enum TransactionStatus { POSTED DRAFT }
+enum BudgetPeriod { MONTHLY YEARLY }
+enum BudgetStatus { ON_TRACK NEAR_LIMIT AT_LIMIT OVER }
+enum LiabilityType { LOAN REVOLVING OTHER }
+enum LiabilityStatus { ACTIVE PAID }
+enum AssetStatus { ACTIVE SOLD }
+
+model User {
+  id              String        @id @default(cuid())
+  email           String        @unique
+  name            String
+  avatarUrl       String?       @map("avatar_url")
+  googleId        String?       @unique @map("google_id")
+  workspaceName   String        @default("Personal") @map("workspace_name")
+  baseCurrency    String        @default("IDR") @map("base_currency")
+  timezone        String        @default("Asia/Jakarta")
+  fiscalYearStart String        @default("January") @map("fiscal_year_start")
+  dateFormat      String        @default("DD/MM/YYYY") @map("date_format")
+  numberFormat    String        @default("1.234,56") @map("number_format")
+  locale          String        @default("en")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+  accounts     Account[]
+  categories   Category[]
+  transactions Transaction[]
+  budgets      Budget[]
+  assets       Asset[]
+  liabilities  Liability[]
+  @@map("users")
+}
+
+model Account {
+  id             String        @id @default(cuid())
+  userId         String        @map("user_id")
+  name           String
+  type           AccountType
+  currency       String        @default("IDR")
+  openingBalance Decimal       @default(0) @map("opening_balance") @db.Decimal(18, 2)
+  status         AccountStatus @default(ACTIVE)
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[] @relation("AccountTransactions")
+  transferIns  Transaction[] @relation("TransferToAccount")
+  @@unique([userId, name])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Category {
+  id        String          @id @default(cuid())
+  userId    String          @map("user_id")
+  name      String
+  kind      TransactionType
+  isSystem  Boolean         @default(false) @map("is_system")
+  createdAt DateTime        @default(now()) @map("created_at")
+  updatedAt DateTime        @updatedAt @map("updated_at")
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  budgets      Budget[]
+  @@unique([userId, name, kind])
+  @@index([userId])
+  @@map("categories")
+}
+
+model Transaction {
+  id          String            @id @default(cuid())
+  userId      String            @map("user_id")
+  accountId   String            @map("account_id")
+  toAccountId String?           @map("to_account_id")
+  categoryId  String?           @map("category_id")
+  type        TransactionType
+  amount      Decimal           @db.Decimal(18, 2)
+  date        DateTime          @db.Date
+  description String
+  note        String?
+  status      TransactionStatus @default(POSTED)
+  ref         String?
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account   Account   @relation("AccountTransactions", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount Account?  @relation("TransferToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
+  category  Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  @@index([userId, date])
+  @@index([userId, accountId])
+  @@index([userId, categoryId])
+  @@map("transactions")
+}
+
+model Budget {
+  id         String       @id @default(cuid())
+  userId     String       @map("user_id")
+  categoryId String       @map("category_id")
+  period     BudgetPeriod @default(MONTHLY)
+  amount     Decimal      @map("amount") @db.Decimal(18, 2)
+  status     BudgetStatus @default(ON_TRACK)
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  @@unique([userId, categoryId, period])
+  @@index([userId])
+  @@map("budgets")
+}
+
+model Asset {
+  id           String      @id @default(cuid())
+  userId       String      @map("user_id")
+  name         String
+  category     String
+  currentValue Decimal     @map("current_value") @db.Decimal(18, 2)
+  note         String?
+  status       AssetStatus @default(ACTIVE)
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@map("assets")
+}
+
+model Liability {
+  id          String          @id @default(cuid())
+  userId      String          @map("user_id")
+  name        String
+  type        LiabilityType
+  outstanding Decimal         @db.Decimal(18, 2)
+  dueDate     DateTime?       @map("due_date") @db.Date
+  status      LiabilityStatus @default(ACTIVE)
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@map("liabilities")
+}
