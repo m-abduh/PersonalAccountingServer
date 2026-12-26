@@ -219,7 +219,7 @@ export class AiService {
   }
 
   private fingerprint(snapshot: any, currency: string) {
-    return createHash('sha256').update(JSON.stringify({ snapshot, currency })).digest('hex');
+    return createHash('sha256').update(JSON.stringify({ v: 2, format: 'html-summary', snapshot, currency })).digest('hex');
   }
 
   private async generateAll(snapshot: any, opts: { locale: 'id' | 'en'; currency: string; fingerprint: string }) {
@@ -232,8 +232,8 @@ export class AiService {
 
     const model = (this.config.get<string>('GROQ_MODEL') || 'openai/gpt-oss-20b').trim();
     const system = locale === 'id'
-      ? 'Kamu konsultan keuangan pribadi. Jawab HANYA JSON valid. Gunakan Bahasa Indonesia. Ringkas, praktis, aman. Jangan minta data pribadi. Format: {"dashboard":{"summary":"...","insights":[{"label":"...","value":"...","tone":"good|warn|neutral"}]},"accounts":{...},"transactions":{...},"budgets":{...},"assets-liabilities":{...},"accounting":{...},"reports":{...}}. Tiap context tepat 3 insights.'
-      : 'You are a personal finance consultant. Reply with ONLY valid JSON. Use English only. Concise, practical, safe. Do not ask for personal data. Format: {"dashboard":{"summary":"...","insights":[{"label":"...","value":"...","tone":"good|warn|neutral"}]},"accounts":{...},"transactions":{...},"budgets":{...},"assets-liabilities":{...},"accounting":{...},"reports":{...}}. Exactly 3 insights per context.';
+      ? 'Kamu konsultan keuangan pribadi. Jawab HANYA JSON valid. Gunakan Bahasa Indonesia. Ringkas, praktis, aman. Jangan minta data pribadi. Jangan sebut nama model/penyedia AI. Field summary harus berupa HTML inline sederhana (bukan markdown), boleh pakai hanya tag: <strong>, <em>, <code>, <span style="color:#059669|#dc2626|#d97706|#0f766e|#334155">, <br/>. Gunakan warna hijau untuk hal positif, merah untuk risiko/negatif, amber untuk peringatan, teal/slate untuk netral/penting. Buat 2-3 kalimat informatif dengan angka penting. Format: {"dashboard":{"summary":"<p>...</p>","insights":[{"label":"...","value":"...","tone":"good|warn|neutral"}]},"accounts":{...},"transactions":{...},"budgets":{...},"assets-liabilities":{...},"accounting":{...},"reports":{...}}. Tiap context tepat 3 insights.'
+      : 'You are a personal finance consultant. Reply with ONLY valid JSON. Use English only. Concise, practical, safe. Do not ask for personal data. Do not mention model/provider names. The summary field must be simple inline HTML (not markdown), allowed tags only: <strong>, <em>, <code>, <span style="color:#059669|#dc2626|#d97706|#0f766e|#334155">, <br/>. Use green for positive, red for risk/negative, amber for warning, teal/slate for neutral/emphasis. Write 2-3 informative sentences with key numbers. Format: {"dashboard":{"summary":"<p>...</p>","insights":[{"label":"...","value":"...","tone":"good|warn|neutral"}]},"accounts":{...},"transactions":{...},"budgets":{...},"assets-liabilities":{...},"accounting":{...},"reports":{...}}. Exactly 3 insights per context.';
 
     try {
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -292,14 +292,41 @@ export class AiService {
     const near = snapshot.budgets.find((b: any) => b.budget > 0 && (b.spent / b.budget) >= 0.8);
     const upcoming = snapshot.upcomingPayments[0];
 
+    const pos = (v: string) => `<strong style="color:#059669">${v}</strong>`;
+    const neg = (v: string) => `<strong style="color:#dc2626">${v}</strong>`;
+    const warn = (v: string) => `<span style="color:#d97706">${v}</span>`;
+    const hi = (v: string) => `<strong style="color:#0f766e">${v}</strong>`;
+    const netVal = Number(k.netIncome || 0) >= 0 ? pos(net) : neg(net);
+
     const byContext: Record<string, { id: string; en: string }> = {
-      dashboard: { id: `Arus kas ${k.netIncome >= 0 ? 'positif' : 'negatif'} ${net} (tabungan ${savings}). Fokus terbesar: ${topName} ${topAmt}.`, en: `Cash flow is ${k.netIncome >= 0 ? 'positive' : 'negative'} ${net} (savings ${savings}). Biggest focus: ${topName} ${topAmt}.` },
-      accounts: { id: `Saldo kas/bank ${cash} di ${snapshot.counts.accounts} akun. Net worth ${netWorth}.`, en: `Cash/bank balance is ${cash} across ${snapshot.counts.accounts} accounts. Net worth ${netWorth}.` },
-      transactions: { id: `Periode ini: pemasukan ${this.fmt(k.totalIncome, currency, locale)}, pengeluaran ${this.fmt(k.totalExpense, currency, locale)}, neto ${net}.`, en: `This period: income ${this.fmt(k.totalIncome, currency, locale)}, expense ${this.fmt(k.totalExpense, currency, locale)}, net ${net}.` },
-      budgets: { id: over ? `Anggaran ${over.category} sudah melebihi batas.` : near ? `Anggaran ${near.category} mendekati batas.` : `Anggaran masih terkendali. Tekanan terbesar: ${topName}.`, en: over ? `${over.category} budget is over the limit.` : near ? `${near.category} budget is near the limit.` : `Budgets are under control. Biggest pressure: ${topName}.` },
-      'assets-liabilities': { id: `Aset ${this.fmt(k.totalAssets, currency, locale)}, liabilitas ${this.fmt(k.totalLiabilities, currency, locale)}, net worth ${netWorth}.`, en: `Assets ${this.fmt(k.totalAssets, currency, locale)}, liabilities ${this.fmt(k.totalLiabilities, currency, locale)}, net worth ${netWorth}.` },
-      accounting: { id: `Ringkasan buku: neto ${net}, kas ${cash}. Pastikan jurnal seimbang saat ada transaksi baru.`, en: `Books summary: net ${net}, cash ${cash}. Keep journals balanced when new transactions are added.` },
-      reports: { id: `Laporan menunjukkan neto ${net} dengan tabungan ${savings}. Pengeluaran terbesar ${topName} ${topAmt}.`, en: `Reports show net ${net} with ${savings} savings. Top expense: ${topName} ${topAmt}.` },
+      dashboard: {
+        id: `Arus kas kamu ${Number(k.netIncome || 0) >= 0 ? 'masih <strong style="color:#059669">positif</strong>' : '<strong style="color:#dc2626">negatif</strong>'} di ${netVal} dengan rasio tabungan ${hi(savings)}. Pengeluaran terbesar saat ini ada di ${warn(topName)} sebesar ${hi(topAmt)}.`,
+        en: `Your cash flow is ${Number(k.netIncome || 0) >= 0 ? '<strong style="color:#059669">positive</strong>' : '<strong style="color:#dc2626">negative</strong>'} at ${netVal} with a savings rate of ${hi(savings)}. Your biggest spending area is ${warn(topName)} at ${hi(topAmt)}.`,
+      },
+      accounts: {
+        id: `Saldo kas/bank kamu saat ini ${hi(cash)} dari ${hi(String(snapshot.counts.accounts))} akun. Kekayaan bersih tercatat ${netVal === neg(net) ? hi(netWorth) : hi(netWorth)}.`,
+        en: `Your cash/bank balance is ${hi(cash)} across ${hi(String(snapshot.counts.accounts))} accounts. Net worth stands at ${hi(netWorth)}.`,
+      },
+      transactions: {
+        id: `Periode ini pemasukan tercatat ${pos(this.fmt(k.totalIncome, currency, locale))} dan pengeluaran ${neg(this.fmt(k.totalExpense, currency, locale))}, sehingga neto ${netVal}.`,
+        en: `This period recorded income of ${pos(this.fmt(k.totalIncome, currency, locale))} and expenses of ${neg(this.fmt(k.totalExpense, currency, locale))}, leaving a net of ${netVal}.`,
+      },
+      budgets: {
+        id: over ? `Anggaran ${warn(over.category)} sudah <strong style="color:#dc2626">melewati batas</strong>. Prioritaskan pengendalian belanja di kategori ini.` : near ? `Anggaran ${warn(near.category)} sudah <strong style="color:#d97706">mendekati batas</strong>. Kurangi pengeluaran agar tetap aman.` : `Anggaran masih <strong style="color:#059669">terkendali</strong>. Tekanan terbesar saat ini ada di ${warn(topName)}.`,
+        en: over ? `The ${warn(over.category)} budget is <strong style="color:#dc2626">over the limit</strong>. Prioritize controlling spending in this category.` : near ? `The ${warn(near.category)} budget is <strong style="color:#d97706">near the limit</strong>. Reduce spending to stay safe.` : `Budgets are <strong style="color:#059669">under control</strong>. The biggest pressure point is ${warn(topName)}.`,
+      },
+      'assets-liabilities': {
+        id: `Total aset ${pos(this.fmt(k.totalAssets, currency, locale))} dengan liabilitas ${neg(this.fmt(k.totalLiabilities, currency, locale))}. Kekayaan bersih saat ini ${hi(netWorth)}.`,
+        en: `Total assets are ${pos(this.fmt(k.totalAssets, currency, locale))} with liabilities of ${neg(this.fmt(k.totalLiabilities, currency, locale))}. Current net worth is ${hi(netWorth)}.`,
+      },
+      accounting: {
+        id: `Ringkasan buku: neto periode ${netVal}, saldo kas ${hi(cash)}. Pastikan setiap transaksi baru tetap <strong>seimbang</strong> antara debit dan kredit.`,
+        en: `Books summary: period net is ${netVal}, cash balance ${hi(cash)}. Keep every new transaction <strong>balanced</strong> between debit and credit.`,
+      },
+      reports: {
+        id: `Laporan menunjukkan neto ${netVal} dengan rasio tabungan ${hi(savings)}. Pengeluaran terbesar: ${warn(topName)} ${hi(topAmt)}.`,
+        en: `Reports show a net of ${netVal} with a savings rate of ${hi(savings)}. Top expense: ${warn(topName)} at ${hi(topAmt)}.`,
+      },
     };
 
     const summary = (byContext[context] || byContext.dashboard)[locale];
