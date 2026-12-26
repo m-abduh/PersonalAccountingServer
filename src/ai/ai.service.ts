@@ -10,6 +10,18 @@ type Result = { summary: string; insights: Insight[]; source: string; model: str
 const CONTEXTS = ['dashboard', 'accounts', 'transactions', 'budgets', 'assets-liabilities', 'accounting', 'reports'] as const;
 type Ctx = typeof CONTEXTS[number];
 
+export type ParsedTransaction = {
+  amount: number | null;
+  date: string | null;
+  accountId: string | null;
+  toAccountId: string | null;
+  categoryId: string | null;
+  description: string | null;
+  note: string | null;
+  confidence: number;
+  source: 'groq' | 'fallback';
+};
+
 @Injectable()
 export class AiService {
   constructor(
@@ -51,6 +63,115 @@ export class AiService {
     const pick = all[ctx] || this.fallback(snapshot, { locale, currency, context: ctx });
     const meta = all.__meta || { source: 'fallback', model: null, configured: false };
     return { ...pick, ...meta, fingerprint, cached: false };
+  }
+
+  async parseTransaction(userId: string, input: { text: string; type: 'INCOME' | 'EXPENSE' | 'TRANSFER'; localeHint?: 'en' | 'id' }): Promise<ParsedTransaction> {
+    const [dash, user] = await Promise.all([
+      this.dashboard.get(userId),
+      this.prisma.user.findUnique({ where: { id: userId }, select: { locale: true, baseCurrency: true } }),
+    ]);
+    const locale = (input.localeHint === 'id' || input.localeHint === 'en' ? input.localeHint : (user?.locale === 'id' ? 'id' : 'en')) as 'id' | 'en';
+    const currency = String(user?.baseCurrency || 'IDR').toUpperCase();
+    const accounts = ((dash as any).accounts || []).map((a: any) => ({ id: String(a.id), name: String(a.name) }));
+    const categories = ((dash as any).categories || [])
+      .filter((c: any) => c.kind === input.type)
+      .map((c: any) => ({ id: String(c.id), name: String(c.name), kind: c.kind }));
+    const fallback = this.fallbackParse(input.text, input.type, accounts, categories, currency);
+
+    const apiKey = (this.config.get<string>('GROQ_API_KEY') || '').trim();
+    if (!apiKey) return { ...fallback, source: 'fallback' };
+
+    const model = (this.config.get<string>('GROQ_MODEL') || 'openai/gpt-oss-20b').trim();
+    const system = locale === 'id'
+      ? 'Ekstrak data transaksi dari teks. Jawab HANYA JSON valid: {"amount":number|null,"date":"YYYY-MM-DD"|null,"accountName":string|null,"toAccountName":string|null,"categoryName":string|null,"description":string|null,"note":string|null,"confidence":number}. Pilih accountName/categoryName/toAccountName hanya dari daftar yang diberikan (atau null). Jangan mengarang akun/kategori. amount angka positif tanpa simbol. Gunakan tahun 2026 jika tahun tidak disebut.'
+      : 'Extract transaction data from text. Reply with ONLY valid JSON: {"amount":number|null,"date":"YYYY-MM-DD"|null,"accountName":string|null,"toAccountName":string|null,"categoryName":string|null,"description":string|null,"note":string|null,"confidence":number}. Choose accountName/categoryName/toAccountName only from provided lists (or null). Do not invent accounts/categories. amount is a positive number without symbols. Use year 2026 if year is missing.';
+
+    const prompt = {
+      locale,
+      currency,
+      type: input.type,
+      today: new Date().toISOString().slice(0, 10),
+      accounts: accounts.map((a: any) => a.name),
+      categories: categories.map((c: any) => c.name),
+      text: input.text,
+    };
+
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: JSON.stringify(prompt) },
+          ],
+        }),
+      });
+      if (!res.ok) return { ...fallback, source: 'fallback' };
+      const json: any = await res.json();
+      const content = json?.choices?.[0]?.message?.content;
+      const parsed = typeof content === 'string' ? JSON.parse(content) : content;
+      return this.normalizeParsed(parsed, fallback, accounts, categories, input.type);
+    } catch {
+      return { ...fallback, source: 'fallback' };
+    }
+  }
+
+  private normalizeParsed(parsed: any, fallback: ParsedTransaction, accounts: { id: string; name: string }[], categories: { id: string; name: string }[], type: string): ParsedTransaction {
+    const pickId = (name: any, list: { id: string; name: string }[]) => {
+      if (typeof name !== 'string' || !name.trim()) return null;
+      const n = name.trim().toLowerCase();
+      const exact = list.find((x) => x.name.toLowerCase() === n);
+      if (exact) return exact.id;
+      const partial = list.find((x) => n.includes(x.name.toLowerCase()) || x.name.toLowerCase().includes(n));
+      return partial?.id ?? null;
+    };
+    const amountRaw = typeof parsed?.amount === 'number' ? parsed.amount : (typeof parsed?.amount === 'string' ? Number(parsed.amount.replace(/[^\d.-]/g, '')) : null);
+    const amount = amountRaw != null && Number.isFinite(amountRaw) && amountRaw > 0 ? Math.abs(amountRaw) : fallback.amount;
+    const date = typeof parsed?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date) ? parsed.date : fallback.date;
+    const accountId = pickId(parsed?.accountName, accounts) ?? fallback.accountId;
+    const toAccountIdRaw = pickId(parsed?.toAccountName, accounts);
+    const toAccountId = type === 'TRANSFER' ? (toAccountIdRaw && toAccountIdRaw !== accountId ? toAccountIdRaw : fallback.toAccountId) : null;
+    const categoryId = type !== 'TRANSFER' ? (pickId(parsed?.categoryName, categories) ?? fallback.categoryId) : null;
+    const description = typeof parsed?.description === 'string' && parsed.description.trim() ? parsed.description.trim().slice(0, 120) : fallback.description;
+    const note = typeof parsed?.note === 'string' && parsed.note.trim() ? parsed.note.trim().slice(0, 200) : fallback.note;
+    const confidence = typeof parsed?.confidence === 'number' && parsed.confidence >= 0 && parsed.confidence <= 1 ? parsed.confidence : fallback.confidence;
+    return { amount, date, accountId, toAccountId, categoryId, description, note, confidence, source: 'groq' };
+  }
+
+  private fallbackParse(text: string, type: 'INCOME' | 'EXPENSE' | 'TRANSFER', accounts: { id: string; name: string }[], categories: { id: string; name: string }[], _currency: string): ParsedTransaction {
+    const lower = ` ${text.toLowerCase()} `;
+    const findId = (list: { id: string; name: string }[]) => {
+      const found = list.find((x) => lower.includes(` ${x.name.toLowerCase()} `) || lower.includes(x.name.toLowerCase()));
+      return found?.id ?? null;
+    };
+    const categoryId = type !== 'TRANSFER' ? findId(categories) : null;
+    const matchedAccounts = accounts.filter((x) => lower.includes(x.name.toLowerCase()));
+    const accountId = matchedAccounts[0]?.id ?? null;
+    const toAccountId = type === 'TRANSFER' ? (matchedAccounts[1]?.id ?? null) : null;
+
+    const cleaned = text.replace(/(\d)[.,](\d{3})/g, '$1$2');
+    const money = cleaned.match(/(\d+(?:[.,]\d+)?)(\s*(k|rb|ribu|jt|juta|m))?/i);
+    let amount: number | null = null;
+    if (money) {
+      const base = Number(money[1].replace(',', '.'));
+      const unit = (money[3] || '').toLowerCase();
+      const mult = unit === 'k' || unit === 'rb' || unit === 'ribu' ? 1000 : unit === 'jt' || unit === 'juta' || unit === 'm' ? 1000000 : 1;
+      if (Number.isFinite(base)) amount = Math.round(base * mult);
+    }
+
+    const iso = text.match(/(20\d{2})[-/](\d{1,2})[-/](\d{1,2})/);
+    const dmy = text.match(/(\d{1,2})[-/](\d{1,2})(?:[-/](20\d{2}))?/);
+    let date: string | null = null;
+    if (iso) date = `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+    else if (dmy) date = `${dmy[3] || new Date().getFullYear()}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    else if (/hari ini|today/i.test(text)) date = new Date().toISOString().slice(0, 10);
+
+    const description = text.trim().slice(0, 120) || null;
+    return { amount, date, accountId, toAccountId, categoryId, description, note: null, confidence: 0.35, source: 'fallback' };
   }
 
   private async storeAll(userId: string, locale: 'id' | 'en', currency: string, fingerprint: string, all: Record<string, any>) {

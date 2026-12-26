@@ -6,6 +6,8 @@ import type { AuthUser } from '../common/decorators/current-user.decorator.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import { aiAnalyzeSchema } from './dto/analyze.dto.js';
 import type { AiAnalyzeDto } from './dto/analyze.dto.js';
+import { parseTransactionSchema } from './dto/parse-transaction.dto.js';
+import type { ParseTransactionDto } from './dto/parse-transaction.dto.js';
 
 @ApiTags('ai')
 @Controller('ai')
@@ -25,5 +27,14 @@ export class AiController {
     @Body(new ZodValidationPipe(aiAnalyzeSchema)) body: AiAnalyzeDto,
   ) {
     return this.ai.analyze(user.id, body.context || 'dashboard', body.locale);
+  }
+
+  @Post('parse-transaction')
+  @ApiOperation({ summary: 'Parse natural language/voice text into transaction form fields' })
+  parseTransaction(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(parseTransactionSchema)) body: ParseTransactionDto,
+  ) {
+    return this.ai.parseTransaction(user.id, { text: body.text, type: body.type, localeHint: body.locale });
   }
 }
