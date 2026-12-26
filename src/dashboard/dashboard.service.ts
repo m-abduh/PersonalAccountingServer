@@ -51,17 +51,8 @@ export class DashboardService {
     const cashBank = accountBalances.reduce((s, a) => s + a.balance, 0);
     const fixedAssetsTotal = assets.reduce((s, a) => s + n(a.currentValue), 0);
 
-    const loanRepayments = transactions
-      .filter((t) => t.type === 'EXPENSE' && t.category?.name === 'Loan Repayment')
-      .reduce((s, t) => s + Math.abs(n(t.amount)), 0);
-    let remainingRepay = loanRepayments;
     const liabilityBalances = liabilities.map((l) => {
-      let bal = n(l.outstanding);
-      if (l.type === 'LOAN' && remainingRepay > 0) {
-        const take = Math.min(bal, remainingRepay);
-        bal -= take;
-        remainingRepay -= take;
-      }
+      const bal = Math.max(0, n(l.outstanding));
       return {
         id: l.id,
         name: l.name,
@@ -78,7 +69,8 @@ export class DashboardService {
     const netWorth = assetsTotal - liabilitiesTotal;
 
     const incomeTx = transactions.filter((t) => t.type === 'INCOME');
-    const expenseTx = transactions.filter((t) => t.type === 'EXPENSE' && t.category?.name !== 'Loan Repayment');
+    const nonPnlExpenseNames = new Set(['Loan Repayment', 'Asset Purchase']);
+    const expenseTx = transactions.filter((t) => t.type === 'EXPENSE' && !nonPnlExpenseNames.has(t.category?.name ?? ''));
     const totalIncome = incomeTx.reduce((s, t) => s + n(t.amount), 0);
     const totalExpense = expenseTx.reduce((s, t) => s + Math.abs(n(t.amount)), 0);
     const netIncome = totalIncome - totalExpense;
@@ -101,7 +93,7 @@ export class DashboardService {
       const idx = monthIndex.get(monthKey(new Date(t.date)));
       if (idx === undefined) continue;
       if (t.type === 'INCOME') months[idx].income += n(t.amount);
-      if (t.type === 'EXPENSE' && t.category?.name !== 'Loan Repayment') {
+      if (t.type === 'EXPENSE' && !nonPnlExpenseNames.has(t.category?.name ?? '')) {
         months[idx].expense += Math.abs(n(t.amount));
       }
     }
@@ -143,7 +135,20 @@ export class DashboardService {
 
     const upcomingPayments = liabilityBalances
       .filter((l) => l.balance > 0)
-      .map((l) => ({ name: l.name, due: l.dueDate, dueDate: l.dueDate, amount: l.balance, status: l.status }));
+      .map((l) => ({
+        id: l.id,
+        name: l.name,
+        type: l.type,
+        dueDate: l.dueDate,
+        amount: l.balance,
+        status: l.status,
+      }))
+      .sort((a, b) => {
+        if (!a.dueDate && !b.dueDate) return a.name.localeCompare(b.name);
+        if (!a.dueDate) return 1;
+        if (!b.dueDate) return -1;
+        return a.dueDate.localeCompare(b.dueDate);
+      });
 
     const budgetRows = budgets.map((b) => {
       const spent = expenseTx
