@@ -1,0 +1,152 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service.js';
+import type { CreateTransactionDto, UpdateTransactionDto } from './dto/transaction.dto.js';
+
+function n(v: Prisma.Decimal | number | null | undefined): number {
+  if (v == null) return 0;
+  return Number(v);
+}
+
+function mapTx(t: {
+  id: string;
+  ref: string | null;
+  date: Date;
+  description: string;
+  note: string | null;
+  type: string;
+  status: string;
+  amount: Prisma.Decimal | number;
+  accountId: string;
+  toAccountId: string | null;
+  categoryId: string | null;
+  createdAt: Date;
+  account: { name: string } | null;
+  toAccount: { name: string } | null;
+  category: { name: string } | null;
+}) {
+  return {
+    id: t.id,
+    ref: t.ref,
+    date: t.date.toISOString().slice(0, 10),
+    description: t.description,
+    note: t.note,
+    type: t.type,
+    status: t.status,
+    amount: n(t.amount),
+    accountId: t.accountId,
+    account: t.account?.name ?? null,
+    toAccountId: t.toAccountId,
+    toAccount: t.toAccount?.name ?? null,
+    categoryId: t.categoryId,
+    category: t.category?.name ?? null,
+    createdAt: t.createdAt,
+  };
+}
+
+@Injectable()
+export class TransactionsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findAll(userId: string) {
+    const rows = await this.prisma.transaction.findMany({
+      where: { userId },
+      include: { account: true, toAccount: true, category: true },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+    });
+    return rows.map(mapTx);
+  }
+
+  private normalize(dto: CreateTransactionDto) {
+    if (dto.type === 'TRANSFER') {
+      if (!dto.toAccountId) throw new BadRequestException('toAccountId is required for transfer');
+      if (dto.toAccountId === dto.accountId) throw new BadRequestException('Transfer accounts must differ');
+      return { ...dto, amount: -Math.abs(dto.amount), categoryId: dto.categoryId ?? null };
+    }
+    if (dto.type === 'EXPENSE') {
+      return { ...dto, amount: -Math.abs(dto.amount), toAccountId: null };
+    }
+    return { ...dto, amount: Math.abs(dto.amount), toAccountId: null };
+  }
+
+  private async validateRefs(userId: string, data: { accountId: string; toAccountId?: string | null; categoryId?: string | null }) {
+    const account = await this.prisma.account.findFirst({ where: { id: data.accountId, userId } });
+    if (!account) throw new BadRequestException('Invalid account');
+    if (data.toAccountId) {
+      const to = await this.prisma.account.findFirst({ where: { id: data.toAccountId, userId } });
+      if (!to) throw new BadRequestException('Invalid destination account');
+    }
+    if (data.categoryId) {
+      const cat = await this.prisma.category.findFirst({ where: { id: data.categoryId, userId } });
+      if (!cat) throw new BadRequestException('Invalid category');
+    }
+  }
+
+  async create(userId: string, dto: CreateTransactionDto) {
+    const data = this.normalize(dto);
+    await this.validateRefs(userId, data);
+    const count = await this.prisma.transaction.count({ where: { userId } });
+    const ref = `TRX-${String(count + 1).padStart(4, '0')}`;
+
+    const created = await this.prisma.transaction.create({
+      data: {
+        userId,
+        accountId: data.accountId,
+        toAccountId: data.toAccountId ?? null,
+        categoryId: data.categoryId ?? null,
+        type: data.type,
+        amount: data.amount,
+        date: new Date(data.date),
+        description: data.description,
+        note: data.note ?? null,
+        status: data.status ?? 'POSTED',
+        ref,
+      },
+      include: { account: true, toAccount: true, category: true },
+    });
+    return mapTx(created);
+  }
+
+  async update(userId: string, id: string, dto: UpdateTransactionDto) {
+    const exists = await this.prisma.transaction.findFirst({ where: { id, userId } });
+    if (!exists) throw new NotFoundException('Transaction not found');
+
+    const merged: CreateTransactionDto = {
+      accountId: dto.accountId ?? exists.accountId,
+      toAccountId: dto.toAccountId === undefined ? exists.toAccountId : dto.toAccountId,
+      categoryId: dto.categoryId === undefined ? exists.categoryId : dto.categoryId,
+      type: (dto.type ?? exists.type) as CreateTransactionDto['type'],
+      amount: dto.amount ?? Math.abs(n(exists.amount)),
+      date: dto.date ?? exists.date.toISOString().slice(0, 10),
+      description: dto.description ?? exists.description,
+      note: dto.note === undefined ? exists.note : dto.note,
+      status: (dto.status ?? exists.status) as CreateTransactionDto['status'],
+    };
+    const data = this.normalize(merged);
+    await this.validateRefs(userId, data);
+
+    const updated = await this.prisma.transaction.update({
+      where: { id },
+      data: {
+        accountId: data.accountId,
+        toAccountId: data.toAccountId ?? null,
+        categoryId: data.categoryId ?? null,
+        type: data.type,
+        amount: data.amount,
+        date: new Date(data.date),
+        description: data.description,
+        note: data.note ?? null,
+        status: data.status ?? 'POSTED',
+      },
+      include: { account: true, toAccount: true, category: true },
+    });
+    return mapTx(updated);
+  }
+
+  async remove(userId: string, id: string) {
+    const exists = await this.prisma.transaction.findFirst({ where: { id, userId } });
+    if (!exists) throw new NotFoundException('Transaction not found');
+    await this.prisma.transaction.delete({ where: { id } });
+    return { ok: true };
+  }
+}

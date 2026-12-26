@@ -1,23 +1,64 @@
-﻿generator client {
+generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
-enum AccountType { BANK CASH E_WALLET OTHER }
-enum AccountStatus { ACTIVE INACTIVE }
-enum TransactionType { INCOME EXPENSE TRANSFER }
-enum TransactionStatus { POSTED DRAFT }
-enum BudgetPeriod { MONTHLY YEARLY }
-enum BudgetStatus { ON_TRACK NEAR_LIMIT AT_LIMIT OVER }
-enum LiabilityType { LOAN REVOLVING OTHER }
-enum LiabilityStatus { ACTIVE PAID }
-enum AssetStatus { ACTIVE SOLD }
+enum AccountType {
+  BANK
+  CASH
+  E_WALLET
+  OTHER
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER
+}
+
+enum TransactionStatus {
+  POSTED
+  DRAFT
+}
+
+enum BudgetPeriod {
+  MONTHLY
+  YEARLY
+}
+
+enum BudgetStatus {
+  ON_TRACK
+  NEAR_LIMIT
+  AT_LIMIT
+  OVER
+}
+
+enum LiabilityType {
+  LOAN
+  REVOLVING
+  OTHER
+}
+
+enum LiabilityStatus {
+  ACTIVE
+  PAID
+}
+
+enum AssetStatus {
+  ACTIVE
+  SOLD
+}
 
 model User {
+  chartAccounts   ChartAccount[]
   id              String        @id @default(cuid())
   email           String        @unique
   name            String
@@ -32,12 +73,14 @@ model User {
   locale          String        @default("en")
   createdAt       DateTime      @default(now()) @map("created_at")
   updatedAt       DateTime      @updatedAt @map("updated_at")
-  accounts     Account[]
-  categories   Category[]
-  transactions Transaction[]
-  budgets      Budget[]
-  assets       Asset[]
-  liabilities  Liability[]
+  accounts        Account[]
+  categories      Category[]
+  transactions    Transaction[]
+  budgets         Budget[]
+  assets          Asset[]
+  liabilities     Liability[]
+  aiInsights      AiInsight[]
+
   @@map("users")
 }
 
@@ -51,25 +94,27 @@ model Account {
   status         AccountStatus @default(ACTIVE)
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
-  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  transactions Transaction[] @relation("AccountTransactions")
-  transferIns  Transaction[] @relation("TransferToAccount")
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   Transaction[] @relation("AccountTransactions")
+  transferIns    Transaction[] @relation("TransferToAccount")
+
   @@unique([userId, name])
   @@index([userId])
   @@map("accounts")
 }
 
 model Category {
-  id        String          @id @default(cuid())
-  userId    String          @map("user_id")
-  name      String
-  kind      TransactionType
-  isSystem  Boolean         @default(false) @map("is_system")
-  createdAt DateTime        @default(now()) @map("created_at")
-  updatedAt DateTime        @updatedAt @map("updated_at")
-  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String          @id @default(cuid())
+  userId       String          @map("user_id")
+  name         String
+  kind         TransactionType
+  isSystem     Boolean         @default(false) @map("is_system")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   transactions Transaction[]
   budgets      Budget[]
+
   @@unique([userId, name, kind])
   @@index([userId])
   @@map("categories")
@@ -90,10 +135,11 @@ model Transaction {
   ref         String?
   createdAt   DateTime          @default(now()) @map("created_at")
   updatedAt   DateTime          @updatedAt @map("updated_at")
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  account   Account   @relation("AccountTransactions", fields: [accountId], references: [id], onDelete: Restrict)
-  toAccount Account?  @relation("TransferToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
-  category  Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account     Account           @relation("AccountTransactions", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount   Account?          @relation("TransferToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
+  category    Category?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
   @@index([userId, date])
   @@index([userId, accountId])
   @@index([userId, categoryId])
@@ -109,8 +155,9 @@ model Budget {
   status     BudgetStatus @default(ON_TRACK)
   createdAt  DateTime     @default(now()) @map("created_at")
   updatedAt  DateTime     @updatedAt @map("updated_at")
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category   Category     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
   @@unique([userId, categoryId, period])
   @@index([userId])
   @@map("budgets")
@@ -126,7 +173,8 @@ model Asset {
   status       AssetStatus @default(ACTIVE)
   createdAt    DateTime    @default(now()) @map("created_at")
   updatedAt    DateTime    @updatedAt @map("updated_at")
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId])
   @@map("assets")
 }
@@ -141,7 +189,58 @@ model Liability {
   status      LiabilityStatus @default(ACTIVE)
   createdAt   DateTime        @default(now()) @map("created_at")
   updatedAt   DateTime        @updatedAt @map("updated_at")
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId])
   @@map("liabilities")
+}
+
+
+enum CoaType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+enum NormalBalance {
+  DEBIT
+  CREDIT
+}
+
+model ChartAccount {
+  id            String        @id @default(cuid())
+  userId        String        @map("user_id")
+  code          String
+  name          String
+  type          CoaType
+  normalBalance NormalBalance @map("normal_balance")
+  isActive      Boolean       @default(true) @map("is_active")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, code])
+  @@index([userId])
+  @@map("chart_accounts")
+}
+model AiInsight {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  context     String
+  locale      String
+  currency    String
+  fingerprint String
+  summary     String
+  insights    Json
+  source      String
+  model       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, context, locale])
+  @@index([userId])
+  @@map("ai_insights")
 }

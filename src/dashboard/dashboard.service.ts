@@ -1,0 +1,197 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service.js';
+
+function n(v: Prisma.Decimal | number | null | undefined): number {
+  if (v == null) return 0;
+  return Number(v);
+}
+
+function monthKey(d: Date): string {
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+@Injectable()
+export class DashboardService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async get(userId: string) {
+    const [accounts, transactions, assets, liabilities, budgets, categories, chartAccounts] = await Promise.all([
+      this.prisma.account.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
+      this.prisma.transaction.findMany({
+        where: { userId },
+        include: { account: true, toAccount: true, category: true },
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+      }),
+      this.prisma.asset.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
+      this.prisma.liability.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
+      this.prisma.budget.findMany({ where: { userId }, include: { category: true }, orderBy: { createdAt: 'asc' } }),
+      this.prisma.category.findMany({ where: { userId }, orderBy: [{ kind: 'asc' }, { name: 'asc' }] }),
+      this.prisma.chartAccount.findMany({ where: { userId }, orderBy: [{ code: 'asc' }] }).catch(() => []),
+    ]);
+
+    const accountBalances = accounts.map((a) => {
+      const movement = transactions
+        .filter((t) => t.accountId === a.id)
+        .reduce((s, t) => s + n(t.amount), 0);
+      const transferIn = transactions
+        .filter((t) => t.toAccountId === a.id && t.type === 'TRANSFER')
+        .reduce((s, t) => s + Math.abs(n(t.amount)), 0);
+      return {
+        id: a.id,
+        name: a.name,
+        type: a.type,
+        currency: a.currency,
+        openingBalance: n(a.openingBalance),
+        status: a.status,
+        balance: n(a.openingBalance) + movement + transferIn,
+      };
+    });
+
+    const cashBank = accountBalances.reduce((s, a) => s + a.balance, 0);
+    const fixedAssetsTotal = assets.reduce((s, a) => s + n(a.currentValue), 0);
+
+    const loanRepayments = transactions
+      .filter((t) => t.type === 'EXPENSE' && t.category?.name === 'Loan Repayment')
+      .reduce((s, t) => s + Math.abs(n(t.amount)), 0);
+    let remainingRepay = loanRepayments;
+    const liabilityBalances = liabilities.map((l) => {
+      let bal = n(l.outstanding);
+      if (l.type === 'LOAN' && remainingRepay > 0) {
+        const take = Math.min(bal, remainingRepay);
+        bal -= take;
+        remainingRepay -= take;
+      }
+      return {
+        id: l.id,
+        name: l.name,
+        type: l.type,
+        outstanding: n(l.outstanding),
+        balance: bal,
+        dueDate: l.dueDate ? l.dueDate.toISOString().slice(0, 10) : null,
+        status: l.status,
+      };
+    });
+
+    const liabilitiesTotal = liabilityBalances.reduce((s, l) => s + l.balance, 0);
+    const assetsTotal = cashBank + fixedAssetsTotal;
+    const netWorth = assetsTotal - liabilitiesTotal;
+
+    const incomeTx = transactions.filter((t) => t.type === 'INCOME');
+    const expenseTx = transactions.filter((t) => t.type === 'EXPENSE' && t.category?.name !== 'Loan Repayment');
+    const totalIncome = incomeTx.reduce((s, t) => s + n(t.amount), 0);
+    const totalExpense = expenseTx.reduce((s, t) => s + Math.abs(n(t.amount)), 0);
+    const netIncome = totalIncome - totalExpense;
+    const savingsRate = totalIncome > 0 ? Math.round((netIncome / totalIncome) * 100) : 0;
+    const cashCoverage = liabilitiesTotal > 0 ? Number((cashBank / liabilitiesTotal).toFixed(1)) : null;
+
+    const now = new Date();
+    const months: { month: string; label: string; income: number; expense: number }[] = [];
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+      months.push({
+        month: monthKey(d),
+        label: d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }),
+        income: 0,
+        expense: 0,
+      });
+    }
+    const monthIndex = new Map(months.map((m, i) => [m.month, i]));
+    for (const t of transactions) {
+      const idx = monthIndex.get(monthKey(new Date(t.date)));
+      if (idx === undefined) continue;
+      if (t.type === 'INCOME') months[idx].income += n(t.amount);
+      if (t.type === 'EXPENSE' && t.category?.name !== 'Loan Repayment') {
+        months[idx].expense += Math.abs(n(t.amount));
+      }
+    }
+
+    const curKey = monthKey(now);
+    const byCat = new Map<string, number>();
+    for (const t of expenseTx) {
+      if (monthKey(new Date(t.date)) !== curKey) continue;
+      const name = t.category?.name ?? 'Other';
+      byCat.set(name, (byCat.get(name) ?? 0) + Math.abs(n(t.amount)));
+    }
+    const palette = ['#0f766e', '#14b8a6', '#5eead4', '#99f6e4', '#d1d5db', '#f59e0b', '#f43f5e'];
+    const expenseTotalForBreakdown = Array.from(byCat.values()).reduce((s, v) => s + v, 0);
+    const expenseBreakdown = Array.from(byCat.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, amount], i) => ({
+        label,
+        amount,
+        color: palette[i % palette.length],
+        value: expenseTotalForBreakdown > 0 ? Math.round((amount / expenseTotalForBreakdown) * 100) : 0,
+      }));
+
+    const recentTransactions = transactions.slice(0, 5).map((t) => ({
+      id: t.id,
+      ref: t.ref,
+      date: new Date(t.date).toISOString().slice(0, 10),
+      description: t.description,
+      category: t.category?.name ?? (t.type === 'TRANSFER' ? 'Transfer' : 'Uncategorized'),
+      categoryId: t.categoryId,
+      account: t.type === 'TRANSFER' && t.toAccount ? `${t.account.name} → ${t.toAccount.name}` : t.account.name,
+      accountId: t.accountId,
+      toAccountId: t.toAccountId,
+      toAccount: t.toAccount?.name ?? null,
+      type: t.type,
+      amount: n(t.amount),
+      status: t.status,
+      note: t.note,
+    }));
+
+    const upcomingPayments = liabilityBalances
+      .filter((l) => l.balance > 0)
+      .map((l) => ({ name: l.name, due: l.dueDate, dueDate: l.dueDate, amount: l.balance, status: l.status }));
+
+    const budgetRows = budgets.map((b) => {
+      const spent = expenseTx
+        .filter((t) => t.categoryId === b.categoryId && monthKey(new Date(t.date)) === curKey)
+        .reduce((s, t) => s + Math.abs(n(t.amount)), 0);
+      return {
+        id: b.id,
+        category: b.category.name,
+        categoryId: b.categoryId,
+        period: b.period,
+        budget: n(b.amount),
+        amount: n(b.amount),
+        spent,
+        status: b.status,
+      };
+    });
+
+    const txMapped = transactions.map((t) => ({
+      id: t.id,
+      ref: t.ref,
+      date: new Date(t.date).toISOString().slice(0, 10),
+      description: t.description,
+      category: t.category?.name ?? (t.type === 'TRANSFER' ? 'Transfer' : 'Uncategorized'),
+      categoryId: t.categoryId,
+      account: t.account.name,
+      accountId: t.accountId,
+      toAccountId: t.toAccountId,
+      toAccount: t.toAccount?.name ?? null,
+      type: t.type,
+      amount: n(t.amount),
+      status: t.status,
+      note: t.note,
+    }));
+
+    return {
+      kpis: { totalAssets: assetsTotal, totalLiabilities: liabilitiesTotal, netWorth, cashBank, totalIncome, totalExpense, netIncome, savingsRate, cashCoverage },
+      accounts: accountBalances,
+      assets: assets.map((a) => ({ id: a.id, name: a.name, category: a.category, value: n(a.currentValue), currentValue: n(a.currentValue), note: a.note, status: a.status })),
+      liabilities: liabilityBalances,
+      transactions: txMapped,
+      recentTransactions,
+      upcomingPayments,
+      budgets: budgetRows,
+      categories,
+      chartAccounts,
+      cashFlow: months,
+      expenseBreakdown,
+      accountDistribution: accountBalances.map((a, i) => ({ label: a.name, value: cashBank > 0 ? Math.round((a.balance / cashBank) * 100) : 0, color: palette[i % palette.length], balance: a.balance })),
+    };
+  }
+}
