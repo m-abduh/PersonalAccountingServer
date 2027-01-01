@@ -89,6 +89,7 @@ export class AuthController {
     return { user: full ?? user };
   }
 
+  @Public()
   @Post('logout')
   @ApiOperation({ summary: 'Logout current user' })
   logout(@Res({ passthrough: true }) res: Response) {
