@@ -34,7 +34,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Start Google OAuth flow' })
   async google(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
     const next = this.safeNext(req.query.next);
-    const intent = req.query.intent === 'register' ? 'register' : req.query.intent === 'login' ? 'login' : null;
+    const intent = req.query.intent === 'register' ? 'register' : req.query.intent === 'login' ? 'login' : req.query.intent === 'admin' ? 'admin' : null;
     const cookieOpts = { httpOnly: true, sameSite: 'lax' as const, secure: this.config.get<string>('NODE_ENV') === 'production', path: '/', maxAge: 10 * 60 * 1000 };
     if (next) res.cookie('pa_next', next, cookieOpts); else res.clearCookie('pa_next', { path: '/' });
     if (intent) res.cookie('pa_auth_intent', intent, cookieOpts); else res.clearCookie('pa_auth_intent', { path: '/' });
@@ -47,7 +47,8 @@ export class AuthController {
   @ApiOperation({ summary: 'Google OAuth callback' })
   async googleCallback(@Req() req: Request, @Res() res: Response): Promise<void> {
     const profile = req.user as { googleId: string; email: string; name: string; avatarUrl?: string };
-    const intent = (req as any).cookies?.pa_auth_intent === 'register' ? 'register' : (req as any).cookies?.pa_auth_intent === 'login' ? 'login' : null;
+    const intentRaw = (req as any).cookies?.pa_auth_intent;
+    const intent = intentRaw === 'register' ? 'register' : intentRaw === 'login' ? 'login' : intentRaw === 'admin' ? 'admin' : null;
     const existing = await this.auth.findGoogleUser(profile);
     const clientUrl = this.config.get<string>('CLIENT_URL') || 'http://localhost:3000';
     const nextCookie = this.safeNext((req as any).cookies?.pa_next);
@@ -64,8 +65,8 @@ export class AuthController {
     const token = this.auth.signToken(user);
     res.cookie('pa_token', token, this.auth.cookieOptions());
     const role = (user as { role?: string }).role;
-    const fallback = role === 'ADMIN' ? '/admin/dashboard' : '/dashboard';
-    const next = role === 'ADMIN' ? fallback : (nextCookie || fallback);
+    const adminDest = nextCookie && nextCookie.startsWith('/admin') ? nextCookie : '/admin/dashboard';
+    const next = role === 'ADMIN' && intent === 'admin' ? adminDest : (nextCookie || '/dashboard');
     res.redirect(`${clientUrl}${next}`);
   }
 
