@@ -17,8 +17,8 @@ async function bootstrap(): Promise<void> {
   });
 
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('Personal Accounting API')
-    .setDescription('REST API for Personal Accounting')
+    .setTitle('Budget by Koqen API')
+    .setDescription('REST API for Budget by Koqen')
     .setVersion('1.0')
     .addBearerAuth()
     .addCookieAuth('pa_token')
