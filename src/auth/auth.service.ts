@@ -101,12 +101,14 @@ export class AuthService {
 
   cookieOptions() {
     const isProd = this.config.get<string>('NODE_ENV') === 'production';
+    const domain = (this.config.get<string>('COOKIE_DOMAIN') || '').trim();
     return {
       httpOnly: true,
       sameSite: 'lax' as const,
       secure: isProd,
       path: '/',
       maxAge: 7 * 24 * 60 * 60 * 1000,
+      ...(domain ? { domain } : {}),
     };
   }
 }

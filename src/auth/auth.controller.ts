@@ -107,7 +107,8 @@ export class AuthController {
   @Post('logout')
   @ApiOperation({ summary: 'Logout current user' })
   logout(@Res({ passthrough: true }) res: Response) {
-    res.clearCookie('pa_token', { path: '/' });
+    const opts = this.auth.cookieOptions();
+    res.clearCookie('pa_token', { path: opts.path, domain: opts.domain, secure: opts.secure, sameSite: opts.sameSite, httpOnly: opts.httpOnly });
     return { ok: true };
   }
 }

@@ -22,6 +22,7 @@ const envSchema = z.object({
   PADDLE_WEBHOOK_SECRET: z.string().optional().default(''),
   PADDLE_CLIENT_TOKEN: z.string().optional().default(''),
   PADDLE_ENV: z.enum(['sandbox', 'production']).optional().default('sandbox'),
+  COOKIE_DOMAIN: z.string().optional().default(''),
 });
 
 export type Env = z.infer<typeof envSchema>;
