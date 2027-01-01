@@ -32,12 +32,8 @@ export class AuthController {
   @Get('google')
   @UseGuards(GoogleAuthGuard)
   @ApiOperation({ summary: 'Start Google OAuth flow' })
-  async google(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
-    const next = this.safeNext(req.query.next);
-    const intent = req.query.intent === 'register' ? 'register' : req.query.intent === 'login' ? 'login' : req.query.intent === 'admin' ? 'admin' : null;
-    const cookieOpts = { httpOnly: true, sameSite: 'lax' as const, secure: this.config.get<string>('NODE_ENV') === 'production', path: '/', maxAge: 10 * 60 * 1000 };
-    if (next) res.cookie('pa_next', next, cookieOpts); else res.clearCookie('pa_next', { path: '/' });
-    if (intent) res.cookie('pa_auth_intent', intent, cookieOpts); else res.clearCookie('pa_auth_intent', { path: '/' });
+  async google(): Promise<void> {
+    // Guard stores validated intent/next cookies before redirecting to Google.
     return;
   }
 
@@ -49,19 +45,36 @@ export class AuthController {
     const profile = req.user as { googleId: string; email: string; name: string; avatarUrl?: string };
     const intentRaw = (req as any).cookies?.pa_auth_intent;
     const intent = intentRaw === 'register' ? 'register' : intentRaw === 'login' ? 'login' : intentRaw === 'admin' ? 'admin' : null;
-    const existing = await this.auth.findGoogleUser(profile);
     const clientUrl = this.config.get<string>('CLIENT_URL') || 'http://localhost:3000';
     const nextCookie = this.safeNext((req as any).cookies?.pa_next);
     res.clearCookie('pa_next', { path: '/' });
     res.clearCookie('pa_auth_intent', { path: '/' });
 
-    if (intent === 'login' && !existing) {
+    const existing = await this.auth.findGoogleUser(profile);
+    if ((intent === 'login' || intent === 'admin') && !existing) {
       const qs = nextCookie ? `?next=${encodeURIComponent(nextCookie)}&error=not_registered` : '?error=not_registered';
       res.redirect(`${clientUrl}/register${qs}`);
       return;
     }
+    if (intent === 'register' && existing) {
+      const qs = nextCookie ? `?next=${encodeURIComponent(nextCookie)}&error=already_registered` : '?error=already_registered';
+      res.redirect(`${clientUrl}/login${qs}`);
+      return;
+    }
+    if (!intent && !existing) {
+      res.redirect(`${clientUrl}/register?error=not_registered`);
+      return;
+    }
 
-    const user = await this.auth.validateOrCreateGoogleUser(profile);
+    const user = intent === 'register'
+      ? await this.auth.registerGoogleUser(profile)
+      : await this.auth.loginGoogleUser(profile);
+
+    if (intent === 'admin' && (user as { role?: string }).role !== 'ADMIN') {
+      res.redirect(`${clientUrl}/admin/login?error=not_admin`);
+      return;
+    }
+
     const token = this.auth.signToken(user);
     res.cookie('pa_token', token, this.auth.cookieOptions());
     const role = (user as { role?: string }).role;

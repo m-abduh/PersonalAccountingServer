@@ -29,11 +29,10 @@ export class AuthService {
     });
   }
 
-  async validateOrCreateGoogleUser(profile: GoogleProfile) {
+  async registerGoogleUser(profile: GoogleProfile) {
     if (!profile.email) throw new UnauthorizedException('Google account has no email');
 
     const existing = await this.findGoogleUser(profile);
-
     const admin = this.isAdminEmail(profile.email);
     if (existing) {
       return this.prisma.user.update({
@@ -55,6 +54,22 @@ export class AuthService {
         avatarUrl: profile.avatarUrl,
         workspaceName: 'Personal',
         role: admin ? 'ADMIN' : 'USER',
+      },
+    });
+  }
+
+  async loginGoogleUser(profile: GoogleProfile) {
+    const existing = await this.findGoogleUser(profile);
+    if (!existing) throw new UnauthorizedException('Account is not registered');
+
+    const admin = this.isAdminEmail(profile.email);
+    return this.prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        googleId: profile.googleId,
+        name: profile.name || existing.name,
+        avatarUrl: profile.avatarUrl || existing.avatarUrl,
+        role: admin ? 'ADMIN' : existing.role,
       },
     });
   }
