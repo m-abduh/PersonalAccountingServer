@@ -20,11 +20,25 @@ export class AuthController {
     private readonly config: ConfigService,
   ) {}
 
+  private safeNext(value: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    const v = value.trim();
+    if (!v.startsWith('/') || v.startsWith('//')) return null;
+    if (v.includes('://')) return null;
+    return v;
+  }
+
   @Public()
   @Get('google')
   @UseGuards(GoogleAuthGuard)
   @ApiOperation({ summary: 'Start Google OAuth flow' })
-  async google(): Promise<void> {
+  async google(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
+    const next = this.safeNext(req.query.next);
+    if (next) {
+      res.cookie('pa_next', next, { httpOnly: true, sameSite: 'lax', secure: this.config.get<string>('NODE_ENV') === 'production', path: '/', maxAge: 10 * 60 * 1000 });
+    } else {
+      res.clearCookie('pa_next', { path: '/' });
+    }
     return;
   }
 
@@ -39,7 +53,10 @@ export class AuthController {
     res.cookie('pa_token', token, this.auth.cookieOptions());
     const clientUrl = this.config.get<string>('CLIENT_URL') || 'http://localhost:3000';
     const role = (user as { role?: string }).role;
-    const next = role === 'ADMIN' ? '/admin/dashboard' : '/dashboard';
+    const nextCookie = this.safeNext((req as any).cookies?.pa_next);
+    res.clearCookie('pa_next', { path: '/' });
+    const fallback = role === 'ADMIN' ? '/admin/dashboard' : '/dashboard';
+    const next = role === 'ADMIN' ? fallback : (nextCookie || fallback);
     res.redirect(`${clientUrl}${next}`);
   }
 

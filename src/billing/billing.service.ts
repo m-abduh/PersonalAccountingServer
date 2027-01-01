@@ -112,6 +112,24 @@ export class BillingService {
     return null;
   }
 
+  private async ensureTrialForUser(userId: string) {
+    const active = await this.prisma.subscription.findFirst({
+      where: { userId, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] as any } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (active) return active;
+    const any = await this.prisma.subscription.findFirst({ where: { userId } });
+    if (any) return any;
+    let plan = await this.prisma.plan.findFirst({ where: { slug: 'free-trial' } });
+    if (!plan) plan = await this.prisma.plan.findFirst({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] });
+    if (!plan) {
+      plan = await this.prisma.plan.create({ data: { slug: 'free-trial', name: 'Free Trial', description: 'Try all features free for 15 days.', price: 0 as any, currency: 'USD', durationDays: 15, durationLabel: '15 days', features: ['All features'], active: true, popular: false, sortOrder: 1 } as any });
+    }
+    const start = new Date();
+    const end = new Date(start); end.setDate(end.getDate() + (plan.durationDays || 15));
+    return this.prisma.subscription.create({ data: { userId, planId: plan.id, status: (plan.slug === 'free-trial' ? 'TRIALING' : 'ACTIVE') as any, provider: 'MANUAL' as any, startDate: start, endDate: end, autoRenew: false } as any });
+  }
+
   async upsertSubscriptionFromPaddle(data: any) {
     const paddleSubscriptionId = data?.id ? String(data.id) : null;
     if (!paddleSubscriptionId) return null;
@@ -121,8 +139,32 @@ export class BillingService {
       this.logger.warn(`Subscription ${paddleSubscriptionId} skipped (user/plan unresolved)`);
       return null;
     }
-    const startDate = this.asDate(data?.started_at) || this.asDate(data?.first_billed_at) || new Date();
-    const endDate = this.asDate(data?.current_billing_period?.ends_at) || this.asDate(data?.next_billed_at) || (() => { const d = new Date(startDate); d.setDate(d.getDate() + plan.durationDays); return d; })();
+    const existingByPaddle = await this.prisma.subscription.findUnique({ where: { paddleSubscriptionId } });
+    let startDate = this.asDate(data?.started_at) || this.asDate(data?.first_billed_at) || new Date();
+    let endDate = this.asDate(data?.current_billing_period?.ends_at) || this.asDate(data?.next_billed_at) || (() => { const d = new Date(startDate); d.setDate(d.getDate() + plan.durationDays); return d; })();
+
+    // Ensure user has trial; stack paid plans after active trial ends.
+    await this.ensureTrialForUser(user.id).catch(() => null);
+    if (!existingByPaddle && plan.slug !== 'free-trial' && n(plan.price) > 0) {
+      const trial = await this.prisma.subscription.findFirst({
+        where: { userId: user.id, status: { in: ['ACTIVE', 'TRIALING'] as any }, endDate: { gt: new Date() } },
+        include: { plan: true },
+        orderBy: { endDate: 'desc' },
+      });
+      if (trial && (trial.plan?.slug === 'free-trial' || n(trial.plan?.price) === 0) && trial.endDate) {
+        startDate = new Date(trial.endDate);
+        endDate = new Date(startDate);
+        endDate.setDate(endDate.getDate() + (plan.durationDays || 30));
+      }
+    } else if (existingByPaddle?.startDate && existingByPaddle?.endDate) {
+      // Preserve previously stacked schedule on updates.
+      const wasStacked = existingByPaddle.startDate > new Date(existingByPaddle.createdAt.getTime() + 60_000);
+      if (wasStacked) {
+        startDate = existingByPaddle.startDate;
+        endDate = existingByPaddle.endDate;
+      }
+    }
+
     const status = this.mapSubStatus(data?.status);
     const autoRenew = !data?.scheduled_change && String(data?.status).toLowerCase() === 'active';
     const payload: any = {

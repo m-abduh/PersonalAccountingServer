@@ -80,14 +80,26 @@ export class UsersService {
   async me(userId: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: userSelect });
     if (!user) return null;
-    const sub = await this.ensureTrial(userId).catch(() => null);
+    await this.ensureTrial(userId).catch(() => null);
+    const now = new Date();
+    const subs = await this.prisma.subscription.findMany({
+      where: { userId, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] as any } },
+      orderBy: [{ startDate: 'asc' }, { createdAt: 'asc' }],
+      include: { plan: true },
+    });
+    const coversNow = (s: any) => {
+      const start = s.startDate ? new Date(s.startDate) : null;
+      const end = s.endDate ? new Date(s.endDate) : null;
+      return (!start || start <= now) && (!end || end >= now);
+    };
+    const sub = subs.find(coversNow) || subs.find((s: any) => s.startDate && new Date(s.startDate) > now) || subs[subs.length - 1] || null;
     let currentPlan = null as null | { name: string; slug: string; status: string; endsAt: string | null; startsAt: string | null; daysLeft: number | null; daysUsed: number | null; totalDays: number | null };
     if (sub) {
-      const now = new Date();
       const start = sub.startDate ? new Date(sub.startDate) : null;
       const end = sub.endDate ? new Date(sub.endDate) : null;
       const totalDays = start && end ? Math.max(0, daysBetween(start, end)) : (sub.plan?.durationDays ?? null);
-      const daysUsed = start ? Math.max(0, daysBetween(start, now)) : null;
+      const refNow = start && start > now ? start : now;
+      const daysUsed = start ? Math.max(0, daysBetween(start, refNow)) : null;
       const daysLeft = end ? Math.max(0, Math.ceil((end.getTime() - now.getTime()) / (24 * 60 * 60 * 1000))) : null;
       currentPlan = {
         name: sub.plan.name,
