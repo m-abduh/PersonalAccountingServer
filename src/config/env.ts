@@ -17,6 +17,11 @@ const envSchema = z.object({
     .transform((v) => v === 'true'),
   GROQ_API_KEY: z.string().optional().default(''),
   GROQ_MODEL: z.string().optional().default('openai/gpt-oss-20b'),
+  ADMIN_EMAILS: z.string().optional().default(''),
+  PADDLE_API_KEY: z.string().optional().default(''),
+  PADDLE_WEBHOOK_SECRET: z.string().optional().default(''),
+  PADDLE_CLIENT_TOKEN: z.string().optional().default(''),
+  PADDLE_ENV: z.enum(['sandbox', 'production']).optional().default('sandbox'),
 });
 
 export type Env = z.infer<typeof envSchema>;

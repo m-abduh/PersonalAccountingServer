@@ -12,6 +12,16 @@ export class AuthService {
     private readonly config: ConfigService,
   ) {}
 
+  private adminEmails(): Set<string> {
+    const raw = this.config.get<string>('ADMIN_EMAILS') || '';
+    return new Set(raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+  }
+
+  isAdminEmail(email?: string | null) {
+    if (!email) return false;
+    return this.adminEmails().has(email.toLowerCase());
+  }
+
   async validateOrCreateGoogleUser(profile: GoogleProfile) {
     if (!profile.email) throw new UnauthorizedException('Google account has no email');
 
@@ -19,6 +29,7 @@ export class AuthService {
       where: { OR: [{ googleId: profile.googleId }, { email: profile.email }] },
     });
 
+    const admin = this.isAdminEmail(profile.email);
     if (existing) {
       return this.prisma.user.update({
         where: { id: existing.id },
@@ -26,6 +37,7 @@ export class AuthService {
           googleId: profile.googleId,
           name: profile.name || existing.name,
           avatarUrl: profile.avatarUrl || existing.avatarUrl,
+          role: admin ? 'ADMIN' : existing.role,
         },
       });
     }
@@ -37,6 +49,7 @@ export class AuthService {
         googleId: profile.googleId,
         avatarUrl: profile.avatarUrl,
         workspaceName: 'Personal',
+        role: admin ? 'ADMIN' : 'USER',
       },
     });
   }
@@ -46,10 +59,18 @@ export class AuthService {
     if (!enabled) throw new UnauthorizedException('Dev auth is disabled');
 
     const resolvedEmail = email || 'ibrahim@example.com';
+    const role = this.isAdminEmail(resolvedEmail) ? 'ADMIN' : 'USER';
     return this.prisma.user.upsert({
       where: { email: resolvedEmail },
-      update: { name: name || undefined },
-      create: { email: resolvedEmail, name: name || 'Ibrahim' },
+      update: { name: name || undefined, role },
+      create: { email: resolvedEmail, name: name || 'Ibrahim', role },
+    });
+  }
+
+  getUser(userId: string) {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, name: true, avatarUrl: true, role: true, workspaceName: true, baseCurrency: true, timezone: true, fiscalYearStart: true, dateFormat: true, numberFormat: true, locale: true },
     });
   }
 

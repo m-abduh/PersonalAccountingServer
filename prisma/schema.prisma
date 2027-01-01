@@ -57,29 +57,79 @@ enum AssetStatus {
   SOLD
 }
 
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum PlanStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  INACTIVE
+  PAST_DUE
+  CANCELED
+  TRIALING
+}
+
+enum CouponType {
+  PERCENT
+  FIXED
+}
+
+enum CouponStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum PromotionStatus {
+  ACTIVE
+  SCHEDULED
+  ENDED
+}
+
+enum PaymentProvider {
+  PADDLE
+  MANUAL
+}
+
 model User {
-  chartAccounts   ChartAccount[]
-  id              String        @id @default(cuid())
-  email           String        @unique
-  name            String
-  avatarUrl       String?       @map("avatar_url")
-  googleId        String?       @unique @map("google_id")
-  workspaceName   String        @default("Personal") @map("workspace_name")
-  baseCurrency    String        @default("IDR") @map("base_currency")
-  timezone        String        @default("Asia/Jakarta")
-  fiscalYearStart String        @default("January") @map("fiscal_year_start")
-  dateFormat      String        @default("DD/MM/YYYY") @map("date_format")
-  numberFormat    String        @default("1.234,56") @map("number_format")
-  locale          String        @default("en")
-  createdAt       DateTime      @default(now()) @map("created_at")
-  updatedAt       DateTime      @updatedAt @map("updated_at")
-  accounts        Account[]
-  categories      Category[]
-  transactions    Transaction[]
-  budgets         Budget[]
-  assets          Asset[]
-  liabilities     Liability[]
-  aiInsights      AiInsight[]
+  chartAccounts    ChartAccount[]
+  id               String         @id @default(cuid())
+  email            String         @unique
+  name             String
+  avatarUrl        String?        @map("avatar_url")
+  googleId         String?        @unique @map("google_id")
+  role             UserRole       @default(USER)
+  paddleCustomerId String?        @unique @map("paddle_customer_id")
+  workspaceName    String         @default("Personal") @map("workspace_name")
+  baseCurrency     String         @default("IDR") @map("base_currency")
+  timezone         String         @default("Asia/Jakarta")
+  fiscalYearStart  String         @default("January") @map("fiscal_year_start")
+  dateFormat       String         @default("DD/MM/YYYY") @map("date_format")
+  numberFormat     String         @default("1.234,56") @map("number_format")
+  locale           String         @default("en")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+  accounts         Account[]
+  categories       Category[]
+  transactions     Transaction[]
+  budgets          Budget[]
+  assets           Asset[]
+  liabilities      Liability[]
+  aiInsights       AiInsight[]
+  subscriptions    Subscription[]
+  orders           Order[]
 
   @@map("users")
 }
@@ -243,4 +293,126 @@ model AiInsight {
   @@unique([userId, context, locale])
   @@index([userId])
   @@map("ai_insights")
+}
+model Plan {
+  id              String        @id @default(cuid())
+  slug            String        @unique
+  name            String
+  description     String?
+  price           Decimal       @default(0) @db.Decimal(18, 2)
+  currency        String        @default("USD")
+  durationDays    Int           @map("duration_days")
+  durationLabel   String        @map("duration_label")
+  features        String[]      @default([])
+  active          Boolean       @default(true)
+  popular         Boolean       @default(false)
+  badge           String?
+  sortOrder       Int           @default(0) @map("sort_order")
+  paddleProductId String?       @map("paddle_product_id")
+  paddlePriceId   String?       @map("paddle_price_id")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+  subscriptions   Subscription[]
+  orders          Order[]
+
+  @@map("plans")
+}
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  userId               String             @map("user_id")
+  planId               String             @map("plan_id")
+  status               SubscriptionStatus @default(ACTIVE)
+  provider             PaymentProvider    @default(PADDLE)
+  paddleSubscriptionId String?            @unique @map("paddle_subscription_id")
+  paddleCustomerId     String?            @map("paddle_customer_id")
+  startDate            DateTime           @map("start_date")
+  endDate              DateTime?          @map("end_date")
+  autoRenew            Boolean            @default(false) @map("auto_renew")
+  canceledAt           DateTime?          @map("canceled_at")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan                 Plan               @relation(fields: [planId], references: [id], onDelete: Restrict)
+  orders               Order[]
+
+  @@index([userId])
+  @@index([planId])
+  @@map("subscriptions")
+}
+
+model Order {
+  id                 String          @id @default(cuid())
+  orderNo            String          @unique @map("order_no")
+  userId             String?         @map("user_id")
+  planId             String?         @map("plan_id")
+  subscriptionId     String?         @map("subscription_id")
+  customerName       String          @map("customer_name")
+  customerEmail      String          @map("customer_email")
+  amount             Decimal         @default(0) @db.Decimal(18, 2)
+  currency           String          @default("USD")
+  status             OrderStatus     @default(PENDING)
+  provider           PaymentProvider @default(PADDLE)
+  paddleTransactionId String?        @unique @map("paddle_transaction_id")
+  paddleInvoiceId    String?         @map("paddle_invoice_id")
+  invoiceUrl         String?         @map("invoice_url")
+  paidAt             DateTime?       @map("paid_at")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+  user               User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  plan               Plan?           @relation(fields: [planId], references: [id], onDelete: SetNull)
+  subscription       Subscription?   @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([planId])
+  @@index([status])
+  @@map("orders")
+}
+
+model Coupon {
+  id        String       @id @default(cuid())
+  code      String       @unique
+  type      CouponType
+  value     Decimal      @db.Decimal(18, 2)
+  uses      Int          @default(0)
+  maxUses   Int          @default(100) @map("max_uses")
+  status    CouponStatus @default(ACTIVE)
+  expiresAt DateTime?    @map("expires_at") @db.Date
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+
+  @@map("coupons")
+}
+
+model Promotion {
+  id          String          @id @default(cuid())
+  name        String
+  description String?
+  discount    String
+  status      PromotionStatus @default(SCHEDULED)
+  startsAt    DateTime?       @map("starts_at") @db.Date
+  endsAt      DateTime?       @map("ends_at") @db.Date
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  @@map("promotions")
+}
+
+model AdminSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("admin_settings")
+}
+
+model AdminNote {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  authorId  String?  @map("author_id")
+  text      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("admin_notes")
 }

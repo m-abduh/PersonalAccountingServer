@@ -38,7 +38,9 @@ export class AuthController {
     const token = this.auth.signToken(user);
     res.cookie('pa_token', token, this.auth.cookieOptions());
     const clientUrl = this.config.get<string>('CLIENT_URL') || 'http://localhost:3000';
-    res.redirect(`${clientUrl}/dashboard`);
+    const role = (user as { role?: string }).role;
+    const next = role === 'ADMIN' ? '/admin/dashboard' : '/dashboard';
+    res.redirect(`${clientUrl}${next}`);
   }
 
   @Public()
@@ -56,8 +58,9 @@ export class AuthController {
 
   @Get('me')
   @ApiOperation({ summary: 'Get current authenticated user' })
-  me(@CurrentUser() user: AuthUser) {
-    return { user };
+  async me(@CurrentUser() user: AuthUser) {
+    const full = await this.auth.getUser(user.id);
+    return { user: full ?? user };
   }
 
   @Post('logout')

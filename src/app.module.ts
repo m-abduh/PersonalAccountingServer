@@ -16,6 +16,8 @@ import { LiabilitiesModule } from './liabilities/liabilities.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { CoaModule } from './coa/coa.module.js';
 import { AiModule } from './ai/ai.module.js';
+import { AdminModule } from './admin/admin.module.js';
+import { BillingModule } from './billing/billing.module.js';
 
 @Module({
   imports: [
@@ -32,6 +34,8 @@ import { AiModule } from './ai/ai.module.js';
     DashboardModule,
     CoaModule,
     AiModule,
+    AdminModule,
+    BillingModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },
