@@ -22,12 +22,17 @@ export class AuthService {
     return this.adminEmails().has(email.toLowerCase());
   }
 
+  async findGoogleUser(profile: GoogleProfile) {
+    if (!profile.email) throw new UnauthorizedException('Google account has no email');
+    return this.prisma.user.findFirst({
+      where: { OR: [{ googleId: profile.googleId }, { email: profile.email }] },
+    });
+  }
+
   async validateOrCreateGoogleUser(profile: GoogleProfile) {
     if (!profile.email) throw new UnauthorizedException('Google account has no email');
 
-    const existing = await this.prisma.user.findFirst({
-      where: { OR: [{ googleId: profile.googleId }, { email: profile.email }] },
-    });
+    const existing = await this.findGoogleUser(profile);
 
     const admin = this.isAdminEmail(profile.email);
     if (existing) {

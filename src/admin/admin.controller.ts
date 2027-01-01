@@ -32,6 +32,12 @@ export class AdminController {
   plans() { return this.service.listPlans(); }
   @Post('plans')
   createPlan(@Body(new ZodValidationPipe(createPlanSchema)) body: CreatePlanDto) { return this.service.createPlan(body); }
+  @Post('plans/sync-paddle')
+  @ApiOperation({ summary: 'Publish local plans to Paddle and save Paddle IDs' })
+  syncPlans() { return this.service.publishAllPlansToPaddle(); }
+  @Post('plans/:id/sync-paddle')
+  @ApiOperation({ summary: 'Publish one plan to Paddle and save Paddle IDs' })
+  syncPlan(@Param('id') id: string) { return this.service.publishPlanToPaddle(id); }
   @Patch('plans/:id')
   updatePlan(@Param('id') id: string, @Body(new ZodValidationPipe(updatePlanSchema)) body: UpdatePlanDto) { return this.service.updatePlan(id, body); }
   @Delete('plans/:id')

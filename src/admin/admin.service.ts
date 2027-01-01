@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
@@ -20,7 +21,7 @@ const defaultPlans = [
 
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly config: ConfigService) {}
 
   async ensureDefaultPlans() {
     const count = await this.prisma.plan.count();
@@ -65,6 +66,205 @@ export class AdminService {
     if (used > 0 || subs > 0) throw new BadRequestException('Plan is in use and cannot be deleted');
     await this.prisma.plan.delete({ where: { id } });
     return { ok: true };
+  }
+
+  private paddleConfig() {
+    const key = this.config.get<string>('PADDLE_API_KEY') || '';
+    if (!key) throw new BadRequestException('PADDLE_API_KEY is not configured on the server');
+    const env = (this.config.get<string>('PADDLE_ENV') || 'sandbox').toLowerCase();
+    const base = env === 'production' ? 'https://api.paddle.com' : 'https://sandbox-api.paddle.com';
+    return { key, base };
+  }
+
+  private async paddleFetch(path: string, init?: { method?: string; body?: any }) {
+    const { key, base } = this.paddleConfig();
+    const res = await fetch(`${base}${path}`, {
+      method: init?.method || 'GET',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: init?.body ? JSON.stringify(init.body) : undefined,
+      cache: 'no-store' as any,
+    });
+    const json: any = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = json?.error?.detail || json?.error?.code || json?.error?.errors?.[0]?.detail || `Paddle API error (${res.status})`;
+      throw new BadRequestException(msg);
+    }
+    return json;
+  }
+
+  private async paddleList(path: string, perPage = 100) {
+    const out: any[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const sep = path.includes('?') ? '&' : '?';
+      const url = `${path}${sep}per_page=${perPage}${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`;
+      const json: any = await this.paddleFetch(url);
+      const data = Array.isArray(json?.data) ? json.data : [];
+      out.push(...data);
+      const hasMore = !!json?.meta?.pagination?.has_more;
+      const next = json?.meta?.pagination?.next ? String(json.meta.pagination.next) : null;
+      if (!hasMore || !next) break;
+      cursor = next;
+    }
+    return out;
+  }
+
+  async syncPlansFromPaddle() {
+    await this.ensureDefaultPlans();
+    const [products, prices] = await Promise.all([
+      this.paddleList('/products?status=active'),
+      this.paddleList('/prices?status=active'),
+    ]);
+
+    // Only recurring prices for subscriptions/plans
+    const recurring = (prices as any[]).filter((pr) => pr?.billing_cycle && pr?.status === 'active');
+    if (recurring.length === 0) {
+      return { ok: true, created: 0, updated: 0, total: (await this.listPlans()).length, message: 'No active recurring Paddle prices found.' };
+    }
+
+    const prodById = new Map((products as any[]).map((p) => [String(p.id), p]));
+    let created = 0;
+    let updated = 0;
+    const seenSlugs = new Set<string>();
+
+    for (const pr of recurring) {
+      const product = prodById.get(String(pr.product_id)) || (typeof pr.product === 'object' ? pr.product : null);
+      const name = String(pr.name || product?.name || pr.description || pr.id);
+      const baseSlug = slugify(String(product?.name || pr.name || pr.id));
+      let slug = baseSlug;
+      let n = 2;
+      while (seenSlugs.has(slug)) { slug = `${baseSlug}-${n++}`; }
+      seenSlugs.add(slug);
+      const interval = String(pr.billing_cycle?.interval || 'month');
+      const freq = Number(pr.billing_cycle?.frequency || 1);
+      const daysMap: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
+      const durationDays = (daysMap[interval] ?? 30) * (Number.isFinite(freq) && freq > 0 ? freq : 1);
+      const durationLabel = freq === 1 ? `1 ${interval}` : `${freq} ${interval}s`;
+      const amount = Number(pr.unit_price?.amount || 0) / 100;
+      const currency = String(pr.unit_price?.currency_code || 'USD').toUpperCase();
+      const description = pr.description ?? product?.description ?? null;
+
+      const existing = await this.prisma.plan.findFirst({ where: { paddlePriceId: String(pr.id) } });
+      const data: any = {
+        name,
+        slug: existing?.slug || slug,
+        description,
+        price: amount as any,
+        currency,
+        durationDays,
+        durationLabel,
+        active: pr.status === 'active' && (product ? product.status !== 'archived' : true),
+        paddlePriceId: String(pr.id),
+        paddleProductId: String(pr.product_id || product?.id || '') || null,
+      };
+      if (existing) {
+        await this.prisma.plan.update({ where: { id: existing.id }, data });
+        updated++;
+      } else {
+        // avoid slug unique conflict
+        const slugExists = await this.prisma.plan.findUnique({ where: { slug: data.slug } }).catch(() => null);
+        if (slugExists) data.slug = `${data.slug}-${String(pr.id).slice(-6).toLowerCase()}`;
+        await this.prisma.plan.create({ data: { ...data, features: [], popular: false, sortOrder: 100 } as any });
+        created++;
+      }
+    }
+
+    const total = await this.prisma.plan.count();
+    return { ok: true, created, updated, total, message: `Synced ${recurring.length} Paddle prices.` };
+  }
+
+  private billingCycleForDays(durationDays: number): { interval: 'day' | 'week' | 'month' | 'year'; frequency: number } {
+    const d = Number(durationDays || 0);
+    if (d === 15) return { interval: 'day', frequency: 15 };
+    if (d === 30) return { interval: 'month', frequency: 1 };
+    if (d === 90) return { interval: 'month', frequency: 3 };
+    if (d === 180) return { interval: 'month', frequency: 6 };
+    if (d === 365) return { interval: 'year', frequency: 1 };
+    if (d > 0 && d % 30 === 0) return { interval: 'month', frequency: Math.max(1, Math.round(d / 30)) };
+    if (d > 0 && d % 7 === 0) return { interval: 'week', frequency: Math.max(1, Math.round(d / 7)) };
+    return { interval: 'day', frequency: Math.max(1, d || 30) };
+  }
+
+  async publishPlanToPaddle(id: string) {
+    const plan = await this.prisma.plan.findUnique({ where: { id } });
+    if (!plan) throw new NotFoundException('Plan not found');
+    if (plan.slug === 'free-trial' || Number(plan.price) <= 0) {
+      throw new BadRequestException('Free trial / zero-price plans cannot be published to Paddle checkout');
+    }
+
+    // Reuse existing Paddle product/price when already linked.
+    let paddleProductId = plan.paddleProductId || null;
+    if (paddleProductId) {
+      try { await this.paddleFetch(`/products/${encodeURIComponent(paddleProductId)}`); }
+      catch { paddleProductId = null; }
+    }
+    if (!paddleProductId) {
+      const createdProduct = await this.paddleFetch('/products', {
+        method: 'POST',
+        body: { name: plan.name, description: plan.description || undefined, tax_category: 'saas', custom_data: { planSlug: plan.slug, planId: plan.id } },
+      });
+      paddleProductId = String(createdProduct?.data?.id || '');
+      if (!paddleProductId) throw new BadRequestException('Paddle did not return a product id');
+    }
+
+    let paddlePriceId = plan.paddlePriceId || null;
+    if (paddlePriceId) {
+      try { await this.paddleFetch(`/prices/${encodeURIComponent(paddlePriceId)}`); }
+      catch { paddlePriceId = null; }
+    }
+    if (!paddlePriceId) {
+      const amountMinor = Math.round(Number(plan.price) * 100);
+      const createdPrice = await this.paddleFetch('/prices', {
+        method: 'POST',
+        body: {
+          product_id: paddleProductId,
+          description: `${plan.name} - ${plan.durationLabel}`,
+          unit_price: { amount: String(amountMinor), currency_code: String(plan.currency || 'USD').toUpperCase() },
+          billing_cycle: this.billingCycleForDays(plan.durationDays),
+          tax_mode: 'account_setting',
+          quantity: { minimum: 1, maximum: 1 },
+          custom_data: { planSlug: plan.slug, planId: plan.id },
+        },
+      });
+      paddlePriceId = String(createdPrice?.data?.id || '');
+      if (!paddlePriceId) throw new BadRequestException('Paddle did not return a price id');
+    }
+
+    const row = await this.prisma.plan.update({ where: { id }, data: { paddleProductId, paddlePriceId } as any });
+    return { ok: true, plan: this.mapPlan(row), message: `Plan published to Paddle (${paddlePriceId}).` };
+  }
+
+  async publishAllPlansToPaddle() {
+    await this.ensureDefaultPlans();
+    const plans = await this.prisma.plan.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] });
+    let created = 0;
+    let skipped = 0;
+    let failed = 0;
+    const results: { id: string; name: string; ok: boolean; message: string }[] = [];
+    for (const plan of plans) {
+      if (plan.slug === 'free-trial' || Number(plan.price) <= 0) {
+        skipped++;
+        results.push({ id: plan.id, name: plan.name, ok: true, message: 'Skipped (free trial)' });
+        continue;
+      }
+      if (plan.paddlePriceId && plan.paddleProductId) {
+        skipped++;
+        results.push({ id: plan.id, name: plan.name, ok: true, message: `Already synced (${plan.paddlePriceId})` });
+        continue;
+      }
+      try {
+        const res = await this.publishPlanToPaddle(plan.id);
+        created++;
+        results.push({ id: plan.id, name: plan.name, ok: true, message: res.message });
+      } catch (e: any) {
+        failed++;
+        results.push({ id: plan.id, name: plan.name, ok: false, message: e?.message || 'Failed' });
+      }
+    }
+    return { ok: failed === 0, created, skipped, failed, total: plans.length, results, message: `Paddle sync done. Created/linked ${created}, skipped ${skipped}, failed ${failed}.` };
   }
 
   private mapUser(u: any) {

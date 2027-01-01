@@ -34,11 +34,10 @@ export class AuthController {
   @ApiOperation({ summary: 'Start Google OAuth flow' })
   async google(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
     const next = this.safeNext(req.query.next);
-    if (next) {
-      res.cookie('pa_next', next, { httpOnly: true, sameSite: 'lax', secure: this.config.get<string>('NODE_ENV') === 'production', path: '/', maxAge: 10 * 60 * 1000 });
-    } else {
-      res.clearCookie('pa_next', { path: '/' });
-    }
+    const intent = req.query.intent === 'register' ? 'register' : req.query.intent === 'login' ? 'login' : null;
+    const cookieOpts = { httpOnly: true, sameSite: 'lax' as const, secure: this.config.get<string>('NODE_ENV') === 'production', path: '/', maxAge: 10 * 60 * 1000 };
+    if (next) res.cookie('pa_next', next, cookieOpts); else res.clearCookie('pa_next', { path: '/' });
+    if (intent) res.cookie('pa_auth_intent', intent, cookieOpts); else res.clearCookie('pa_auth_intent', { path: '/' });
     return;
   }
 
@@ -48,13 +47,23 @@ export class AuthController {
   @ApiOperation({ summary: 'Google OAuth callback' })
   async googleCallback(@Req() req: Request, @Res() res: Response): Promise<void> {
     const profile = req.user as { googleId: string; email: string; name: string; avatarUrl?: string };
+    const intent = (req as any).cookies?.pa_auth_intent === 'register' ? 'register' : (req as any).cookies?.pa_auth_intent === 'login' ? 'login' : null;
+    const existing = await this.auth.findGoogleUser(profile);
+    const clientUrl = this.config.get<string>('CLIENT_URL') || 'http://localhost:3000';
+    const nextCookie = this.safeNext((req as any).cookies?.pa_next);
+    res.clearCookie('pa_next', { path: '/' });
+    res.clearCookie('pa_auth_intent', { path: '/' });
+
+    if (intent === 'login' && !existing) {
+      const qs = nextCookie ? `?next=${encodeURIComponent(nextCookie)}&error=not_registered` : '?error=not_registered';
+      res.redirect(`${clientUrl}/register${qs}`);
+      return;
+    }
+
     const user = await this.auth.validateOrCreateGoogleUser(profile);
     const token = this.auth.signToken(user);
     res.cookie('pa_token', token, this.auth.cookieOptions());
-    const clientUrl = this.config.get<string>('CLIENT_URL') || 'http://localhost:3000';
     const role = (user as { role?: string }).role;
-    const nextCookie = this.safeNext((req as any).cookies?.pa_next);
-    res.clearCookie('pa_next', { path: '/' });
     const fallback = role === 'ADMIN' ? '/admin/dashboard' : '/dashboard';
     const next = role === 'ADMIN' ? fallback : (nextCookie || fallback);
     res.redirect(`${clientUrl}${next}`);
