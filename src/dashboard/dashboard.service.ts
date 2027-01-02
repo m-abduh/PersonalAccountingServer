@@ -164,6 +164,7 @@ export class DashboardService {
       const period = `${val} ${String(unit).toLowerCase()}${val > 1 ? 's' : ''}`;
       return {
         id: b.id,
+        name: (b as any).name || b.category.name,
         category: b.category.name,
         categoryId: b.categoryId,
         period,

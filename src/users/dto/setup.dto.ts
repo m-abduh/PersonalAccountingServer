@@ -27,6 +27,7 @@ export const setupSchema = z.object({
     kind: txKind,
   })).default([]),
   budgets: z.array(z.object({
+    name: z.string().trim().min(1).max(120).optional(),
     categoryName: z.string().trim().min(1).max(120),
     amount: z.coerce.number().nonnegative(),
     periodUnit: budgetPeriodUnit.default('MONTH'),

@@ -40,13 +40,15 @@ export class BudgetsService {
       const spent = tx
         .filter((t) => t.categoryId === b.categoryId && new Date(t.date) >= start && new Date(t.date) <= now)
         .reduce((s, t) => s + Math.abs(n(t.amount)), 0);
+      const period = `${b.periodValue} ${b.periodUnit.toLowerCase()}${b.periodValue > 1 ? 's' : ''}`;
       return {
         id: b.id,
+        name: b.name || b.category.name,
         categoryId: b.categoryId,
         category: b.category.name,
         periodUnit: b.periodUnit,
         periodValue: b.periodValue,
-        period: `${b.periodValue} ${b.periodUnit.toLowerCase()}${b.periodValue > 1 ? 's' : ''}`,
+        period,
         amount: n(b.amount),
         status: b.status,
         spent,
@@ -55,18 +57,42 @@ export class BudgetsService {
   }
 
   async create(userId: string, dto: CreateBudgetDto) {
+    let categoryId = dto.categoryId;
+    let categoryName = dto.categoryName?.trim();
+    if (!categoryId && categoryName) {
+      const existing = await this.prisma.category.findFirst({ where: { userId, kind: 'EXPENSE', name: { equals: categoryName, mode: 'insensitive' as any } } });
+      const cat = existing ?? await this.prisma.category.create({ data: { userId, name: categoryName, kind: 'EXPENSE' } });
+      categoryId = cat.id;
+      categoryName = cat.name;
+    }
+    if (!categoryId) throw new NotFoundException('Category not found');
+    const cat = categoryName ? { name: categoryName } : await this.prisma.category.findFirst({ where: { id: categoryId, userId } });
+    const name = (dto.name || '').trim() || categoryName || cat?.name || 'Budget';
     const b = await this.prisma.budget.create({
-      data: { ...dto, userId },
+      data: { userId, name, categoryId, periodUnit: dto.periodUnit ?? 'MONTH', periodValue: dto.periodValue ?? 1, amount: dto.amount, status: dto.status ?? 'ON_TRACK' },
       include: { category: true },
     });
-    return { id: b.id, categoryId: b.categoryId, category: b.category.name, periodUnit: b.periodUnit, periodValue: b.periodValue, period: `${b.periodValue} ${b.periodUnit.toLowerCase()}${b.periodValue > 1 ? 's' : ''}`, amount: n(b.amount), status: b.status, spent: 0 };
+    const period = `${b.periodValue} ${b.periodUnit.toLowerCase()}${b.periodValue > 1 ? 's' : ''}`;
+    return { id: b.id, name: b.name || b.category.name, categoryId: b.categoryId, category: b.category.name, periodUnit: b.periodUnit, periodValue: b.periodValue, period, amount: n(b.amount), status: b.status, spent: 0 };
   }
 
   async update(userId: string, id: string, dto: UpdateBudgetDto) {
     const exists = await this.prisma.budget.findFirst({ where: { id, userId } });
     if (!exists) throw new NotFoundException('Budget not found');
-    const b = await this.prisma.budget.update({ where: { id }, data: dto, include: { category: true } });
-    return { id: b.id, categoryId: b.categoryId, category: b.category.name, periodUnit: b.periodUnit, periodValue: b.periodValue, period: `${b.periodValue} ${b.periodUnit.toLowerCase()}${b.periodValue > 1 ? 's' : ''}`, amount: n(b.amount), status: b.status };
+    let categoryId = dto.categoryId;
+    if (!categoryId && dto.categoryName) {
+      const categoryName = dto.categoryName.trim();
+      const existing = await this.prisma.category.findFirst({ where: { userId, kind: 'EXPENSE', name: { equals: categoryName, mode: 'insensitive' as any } } });
+      const cat = existing ?? await this.prisma.category.create({ data: { userId, name: categoryName, kind: 'EXPENSE' } });
+      categoryId = cat.id;
+    }
+    const data: any = { ...dto };
+    if (categoryId) data.categoryId = categoryId;
+    delete data.categoryName;
+    if (typeof data.name === 'string') data.name = data.name.trim();
+    const b = await this.prisma.budget.update({ where: { id }, data, include: { category: true } });
+    const period = `${b.periodValue} ${b.periodUnit.toLowerCase()}${b.periodValue > 1 ? 's' : ''}`;
+    return { id: b.id, name: b.name || b.category.name, categoryId: b.categoryId, category: b.category.name, periodUnit: b.periodUnit, periodValue: b.periodValue, period, amount: n(b.amount), status: b.status };
   }
 
   async remove(userId: string, id: string) {

@@ -208,7 +208,6 @@ export class UsersService {
       }
 
       // Budgets (only for selected categories with amount > 0)
-      const budgetSeen = new Set<string>();
       for (const row of dto.budgets) {
         const amount = Number(row.amount ?? 0);
         if (!(amount > 0)) continue;
@@ -216,14 +215,15 @@ export class UsersService {
         if (!catId) continue;
         const periodUnit = (row.periodUnit || 'MONTH') as any;
         const periodValue = Math.max(1, Math.floor(Number(row.periodValue || 1)));
-        const bKey = `${catId}:${periodUnit}:${periodValue}`;
-        if (budgetSeen.has(bKey)) continue;
-        budgetSeen.add(bKey);
-        await tx.budget.upsert({
-          where: { userId_categoryId_periodUnit_periodValue: { userId, categoryId: catId, periodUnit, periodValue } },
-          update: { amount: amount as any },
-          create: { userId, categoryId: catId, periodUnit, periodValue, amount: amount as any, status: 'ON_TRACK' as any },
-        });
+        const name = (row.name || row.categoryName || '').trim() || row.categoryName.trim();
+        const existing = await tx.budget.findFirst({ where: { userId, name: { equals: name, mode: 'insensitive' as any }, categoryId: catId, periodUnit, periodValue } as any });
+        if (existing) {
+          await tx.budget.update({ where: { id: existing.id }, data: { amount: amount as any } });
+        } else {
+          await tx.budget.create({
+            data: { userId, name, categoryId: catId, periodUnit, periodValue, amount: amount as any, status: 'ON_TRACK' as any },
+          });
+        }
       }
 
       // Accounts (dedupe by name)
