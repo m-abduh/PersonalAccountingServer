@@ -37,7 +37,7 @@ export const setupSchema = z.object({
   })).default([]),
   accounts: z.array(z.object({
     name: z.string().trim().min(1).max(120),
-    type: accountType.default('BANK'),
+    type: accountType.optional(),
     currency: z.string().trim().min(1).max(10).optional(),
     openingBalance: z.coerce.number().default(0),
   })).default([]),

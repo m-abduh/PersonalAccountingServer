@@ -232,7 +232,7 @@ export class UsersService {
         acctSeen.add(k);
         const existing: any = await tx.chartAccount.findFirst({ where: { userId, type: 'ASSET' as any, name: { equals: name, mode: 'insensitive' as any } } as any });
         if (existing) {
-          await tx.chartAccount.update({ where: { id: existing.id }, data: { isPaymentAccount: true, accountKind: row.type as any, currency: (row.currency || dto.profile.baseCurrency || 'IDR').trim(), openingBalance: Number(row.openingBalance ?? 0) as any, isActive: true } as any });
+          await tx.chartAccount.update({ where: { id: existing.id }, data: { isPaymentAccount: true, accountKind: (row.type as any) || 'OTHER', currency: (row.currency || dto.profile.baseCurrency || 'IDR').trim(), openingBalance: Number(row.openingBalance ?? 0) as any, isActive: true } as any });
           continue;
         }
         const last = await tx.chartAccount.findMany({ where: { userId, type: 'ASSET' as any }, select: { code: true } as any });
@@ -246,7 +246,7 @@ export class UsersService {
             type: 'ASSET' as any,
             normalBalance: 'DEBIT' as any,
             isActive: true,
-            accountKind: row.type as any,
+            accountKind: (row.type as any) || 'OTHER',
             currency: (row.currency || dto.profile.baseCurrency || 'IDR').trim(),
             openingBalance: Number(row.openingBalance ?? 0) as any,
             isPaymentAccount: true,
