@@ -3,7 +3,8 @@ import { z } from 'zod';
 export const createTransactionSchema = z.object({
   accountId: z.string().min(1),
   toAccountId: z.string().min(1).optional().nullable(),
-  categoryId: z.string().min(1).optional().nullable(),
+  chartAccountId: z.string().min(1).optional().nullable(),
+  categoryId: z.string().min(1).optional().nullable(), // legacy alias
   type: z.enum(['INCOME', 'EXPENSE', 'TRANSFER']),
   amount: z.coerce.number().positive(),
   date: z.string().min(1),

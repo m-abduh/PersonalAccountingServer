@@ -15,7 +15,8 @@ export type ParsedTransaction = {
   date: string | null;
   accountId: string | null;
   toAccountId: string | null;
-  categoryId: string | null;
+  chartAccountId: string | null;
+  categoryId: string | null; // legacy alias
   description: string | null;
   note: string | null;
   confidence: number;
@@ -73,9 +74,10 @@ export class AiService {
     const locale = (input.localeHint === 'id' || input.localeHint === 'en' ? input.localeHint : (user?.locale === 'id' ? 'id' : 'en')) as 'id' | 'en';
     const currency = String(user?.baseCurrency || 'IDR').toUpperCase();
     const accounts = ((dash as any).accounts || []).map((a: any) => ({ id: String(a.id), name: String(a.name) }));
-    const categories = ((dash as any).categories || [])
-      .filter((c: any) => c.kind === input.type)
-      .map((c: any) => ({ id: String(c.id), name: String(c.name), kind: c.kind }));
+    const chartAccounts = ((dash as any).chartAccounts || ((dash as any).categories || []))
+      .filter((c: any) => (c.type === input.type) || (c.kind === input.type))
+      .map((c: any) => ({ id: String(c.id), name: String(c.name), type: c.type || c.kind }));
+    const categories = chartAccounts; // legacy name
     const fallback = this.fallbackParse(input.text, input.type, accounts, categories, currency);
 
     const apiKey = (this.config.get<string>('GROQ_API_KEY') || '').trim();
@@ -83,8 +85,8 @@ export class AiService {
 
     const model = (this.config.get<string>('GROQ_MODEL') || 'openai/gpt-oss-20b').trim();
     const system = locale === 'id'
-      ? 'Ekstrak data transaksi dari teks. Jawab HANYA JSON valid: {"amount":number|null,"date":"YYYY-MM-DD"|null,"accountName":string|null,"toAccountName":string|null,"categoryName":string|null,"description":string|null,"note":string|null,"confidence":number}. Pilih accountName/categoryName/toAccountName hanya dari daftar yang diberikan (atau null). Jangan mengarang akun/kategori. amount angka positif tanpa simbol. Gunakan tahun 2026 jika tahun tidak disebut.'
-      : 'Extract transaction data from text. Reply with ONLY valid JSON: {"amount":number|null,"date":"YYYY-MM-DD"|null,"accountName":string|null,"toAccountName":string|null,"categoryName":string|null,"description":string|null,"note":string|null,"confidence":number}. Choose accountName/categoryName/toAccountName only from provided lists (or null). Do not invent accounts/categories. amount is a positive number without symbols. Use year 2026 if year is missing.';
+      ? 'Ekstrak data transaksi dari teks. Jawab HANYA JSON valid: {"amount":number|null,"date":"YYYY-MM-DD"|null,"accountName":string|null,"toAccountName":string|null,"categoryName":string|null,"description":string|null,"note":string|null,"confidence":number}. Pilih accountName/categoryName/toAccountName hanya dari daftar yang diberikan (atau null). categoryName berarti nama akun COA (Chart of Accounts). Jangan mengarang. amount angka positif tanpa simbol. Gunakan tahun 2026 jika tahun tidak disebut.'
+      : 'Extract transaction data from text. Reply with ONLY valid JSON: {"amount":number|null,"date":"YYYY-MM-DD"|null,"accountName":string|null,"toAccountName":string|null,"categoryName":string|null,"description":string|null,"note":string|null,"confidence":number}. Choose accountName/categoryName/toAccountName only from provided lists (or null). categoryName means COA (Chart of Accounts) account name. Do not invent. amount is a positive number without symbols. Use year 2026 if year is missing.';
 
     const prompt = {
       locale,
@@ -92,7 +94,7 @@ export class AiService {
       type: input.type,
       today: new Date().toISOString().slice(0, 10),
       accounts: accounts.map((a: any) => a.name),
-      categories: categories.map((c: any) => c.name),
+      chartAccounts: categories.map((c: any) => c.name),
       text: input.text,
     };
 
@@ -135,11 +137,11 @@ export class AiService {
     const accountId = pickId(parsed?.accountName, accounts) ?? fallback.accountId;
     const toAccountIdRaw = pickId(parsed?.toAccountName, accounts);
     const toAccountId = type === 'TRANSFER' ? (toAccountIdRaw && toAccountIdRaw !== accountId ? toAccountIdRaw : fallback.toAccountId) : null;
-    const categoryId = type !== 'TRANSFER' ? (pickId(parsed?.categoryName, categories) ?? fallback.categoryId) : null;
+    const chartAccountId = type !== 'TRANSFER' ? (pickId(parsed?.categoryName ?? parsed?.chartAccountName, categories) ?? fallback.chartAccountId ?? fallback.categoryId) : null;
     const description = typeof parsed?.description === 'string' && parsed.description.trim() ? parsed.description.trim().slice(0, 120) : fallback.description;
     const note = typeof parsed?.note === 'string' && parsed.note.trim() ? parsed.note.trim().slice(0, 200) : fallback.note;
     const confidence = typeof parsed?.confidence === 'number' && parsed.confidence >= 0 && parsed.confidence <= 1 ? parsed.confidence : fallback.confidence;
-    return { amount, date, accountId, toAccountId, categoryId, description, note, confidence, source: 'groq' };
+    return { amount, date, accountId, toAccountId, chartAccountId, categoryId: chartAccountId, description, note, confidence, source: 'groq' };
   }
 
   private fallbackParse(text: string, type: 'INCOME' | 'EXPENSE' | 'TRANSFER', accounts: { id: string; name: string }[], categories: { id: string; name: string }[], _currency: string): ParsedTransaction {
@@ -148,7 +150,7 @@ export class AiService {
       const found = list.find((x) => lower.includes(` ${x.name.toLowerCase()} `) || lower.includes(x.name.toLowerCase()));
       return found?.id ?? null;
     };
-    const categoryId = type !== 'TRANSFER' ? findId(categories) : null;
+    const chartAccountId = type !== 'TRANSFER' ? findId(categories) : null;
     const matchedAccounts = accounts.filter((x) => lower.includes(x.name.toLowerCase()));
     const accountId = matchedAccounts[0]?.id ?? null;
     const toAccountId = type === 'TRANSFER' ? (matchedAccounts[1]?.id ?? null) : null;
@@ -171,7 +173,7 @@ export class AiService {
     else if (/hari ini|today/i.test(text)) date = new Date().toISOString().slice(0, 10);
 
     const description = text.trim().slice(0, 120) || null;
-    return { amount, date, accountId, toAccountId, categoryId, description, note: null, confidence: 0.35, source: 'fallback' };
+    return { amount, date, accountId, toAccountId, chartAccountId, categoryId: chartAccountId, description, note: null, confidence: 0.35, source: 'fallback' };
   }
 
   private async storeAll(userId: string, locale: 'id' | 'en', currency: string, fingerprint: string, all: Record<string, any>) {

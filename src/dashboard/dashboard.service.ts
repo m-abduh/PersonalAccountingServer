@@ -16,19 +16,19 @@ export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
   async get(userId: string) {
-    const [accounts, transactions, assets, liabilities, budgets, categories, chartAccounts] = await Promise.all([
+    const [accounts, transactions, assets, liabilities, budgets, chartAccounts] = await Promise.all([
       this.prisma.account.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
       this.prisma.transaction.findMany({
         where: { userId },
-        include: { account: true, toAccount: true, category: true },
+        include: { account: true, toAccount: true, chartAccount: true },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       }),
       this.prisma.asset.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
       this.prisma.liability.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
-      this.prisma.budget.findMany({ where: { userId }, include: { category: true }, orderBy: { createdAt: 'asc' } }),
-      this.prisma.category.findMany({ where: { userId }, orderBy: [{ kind: 'asc' }, { name: 'asc' }] }),
+      this.prisma.budget.findMany({ where: { userId }, include: { chartAccount: true }, orderBy: { createdAt: 'asc' } }),
       this.prisma.chartAccount.findMany({ where: { userId }, orderBy: [{ code: 'asc' }] }).catch(() => []),
     ]);
+    const categories = chartAccounts.map((c) => ({ id: c.id, name: c.name, kind: c.type === 'INCOME' ? 'INCOME' : c.type === 'EXPENSE' ? 'EXPENSE' : 'TRANSFER', type: c.type, code: c.code, normalBalance: c.normalBalance, isActive: c.isActive }));
 
     const accountBalances = accounts.map((a) => {
       const movement = transactions
@@ -70,7 +70,7 @@ export class DashboardService {
 
     const incomeTx = transactions.filter((t) => t.type === 'INCOME');
     const nonPnlExpenseNames = new Set(['Loan Repayment', 'Asset Purchase']);
-    const expenseTx = transactions.filter((t) => t.type === 'EXPENSE' && !nonPnlExpenseNames.has(t.category?.name ?? ''));
+    const expenseTx = transactions.filter((t) => t.type === 'EXPENSE' && !nonPnlExpenseNames.has(t.chartAccount?.name ?? ''));
     const totalIncome = incomeTx.reduce((s, t) => s + n(t.amount), 0);
     const totalExpense = expenseTx.reduce((s, t) => s + Math.abs(n(t.amount)), 0);
     const netIncome = totalIncome - totalExpense;
@@ -93,7 +93,7 @@ export class DashboardService {
       const idx = monthIndex.get(monthKey(new Date(t.date)));
       if (idx === undefined) continue;
       if (t.type === 'INCOME') months[idx].income += n(t.amount);
-      if (t.type === 'EXPENSE' && !nonPnlExpenseNames.has(t.category?.name ?? '')) {
+      if (t.type === 'EXPENSE' && !nonPnlExpenseNames.has(t.chartAccount?.name ?? '')) {
         months[idx].expense += Math.abs(n(t.amount));
       }
     }
@@ -102,7 +102,7 @@ export class DashboardService {
     const byCat = new Map<string, number>();
     for (const t of expenseTx) {
       if (monthKey(new Date(t.date)) !== curKey) continue;
-      const name = t.category?.name ?? 'Other';
+      const name = t.chartAccount?.name ?? 'Other';
       byCat.set(name, (byCat.get(name) ?? 0) + Math.abs(n(t.amount)));
     }
     const palette = ['#0f766e', '#14b8a6', '#5eead4', '#99f6e4', '#d1d5db', '#f59e0b', '#f43f5e'];
@@ -121,8 +121,8 @@ export class DashboardService {
       ref: t.ref,
       date: new Date(t.date).toISOString().slice(0, 10),
       description: t.description,
-      category: t.category?.name ?? (t.type === 'TRANSFER' ? 'Transfer' : 'Uncategorized'),
-      categoryId: t.categoryId,
+      category: t.chartAccount?.name ?? (t.type === 'TRANSFER' ? 'Transfer' : 'Uncategorized'),
+      categoryId: t.chartAccountId,
       account: t.type === 'TRANSFER' && t.toAccount ? `${t.account.name} → ${t.toAccount.name}` : t.account.name,
       accountId: t.accountId,
       toAccountId: t.toAccountId,
@@ -159,14 +159,14 @@ export class DashboardService {
       else if (unit === 'MONTH') start.setUTCMonth(start.getUTCMonth() - (val - 1), 1);
       else start.setUTCFullYear(start.getUTCFullYear() - (val - 1), 0, 1);
       const spent = expenseTx
-        .filter((t) => t.categoryId === b.categoryId && new Date(t.date) >= start && new Date(t.date) <= now)
+        .filter((t) => t.chartAccountId === b.chartAccountId && new Date(t.date) >= start && new Date(t.date) <= now)
         .reduce((s, t) => s + Math.abs(n(t.amount)), 0);
       const period = `${val} ${String(unit).toLowerCase()}${val > 1 ? 's' : ''}`;
       return {
         id: b.id,
-        name: (b as any).name || b.category.name,
-        category: b.category.name,
-        categoryId: b.categoryId,
+        name: (b as any).name || b.chartAccount?.name || 'Budget',
+        category: b.chartAccount.name,
+        categoryId: b.chartAccountId,
         period,
         periodUnit: unit,
         periodValue: val,
@@ -182,8 +182,8 @@ export class DashboardService {
       ref: t.ref,
       date: new Date(t.date).toISOString().slice(0, 10),
       description: t.description,
-      category: t.category?.name ?? (t.type === 'TRANSFER' ? 'Transfer' : 'Uncategorized'),
-      categoryId: t.categoryId,
+      category: t.chartAccount?.name ?? (t.type === 'TRANSFER' ? 'Transfer' : 'Uncategorized'),
+      categoryId: t.chartAccountId,
       account: t.account.name,
       accountId: t.accountId,
       toAccountId: t.toAccountId,

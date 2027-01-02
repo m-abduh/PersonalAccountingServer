@@ -194,34 +194,31 @@ export class UsersService {
         });
       }
 
-      // Categories (dedupe by kind+name)
-      const catSeen = new Set<string>();
-      const categoryIdByKey = new Map<string, string>();
-      for (const row of dto.categories) {
-        const name = row.name.trim();
-        const k = `${row.kind}:${key(name)}`;
-        if (!name || catSeen.has(k)) continue;
-        catSeen.add(k);
-        const existing = await tx.category.findFirst({ where: { userId, kind: row.kind as any, name: { equals: name, mode: 'insensitive' as any } } });
-        const cat = existing ?? await tx.category.create({ data: { userId, name, kind: row.kind as any } });
-        categoryIdByKey.set(k, cat.id);
-      }
-
-      // Budgets (only for selected categories with amount > 0)
+      // Budgets (COA is master data: budgets link to EXPENSE chart accounts)
       for (const row of dto.budgets) {
         const amount = Number(row.amount ?? 0);
         if (!(amount > 0)) continue;
-        const catId = categoryIdByKey.get(`EXPENSE:${key(row.categoryName)}`);
-        if (!catId) continue;
+        const coaName = (row.chartAccountName || row.categoryName || '').trim();
+        const coaCode = (row.chartAccountCode || '').trim();
+        let coa = null as any;
+        if (coaCode) coa = await tx.chartAccount.findFirst({ where: { userId, code: coaCode } });
+        if (!coa && coaName) coa = await tx.chartAccount.findFirst({ where: { userId, type: 'EXPENSE' as any, name: { equals: coaName, mode: 'insensitive' as any } } });
+        if (!coa && coaName) {
+          const last = await tx.chartAccount.findMany({ where: { userId, type: 'EXPENSE' as any }, select: { code: true } });
+          const used = new Set(last.map((x: any) => Number(String(x.code).trim())).filter((n: number) => Number.isInteger(n) && n >= 5001 && n < 6000));
+          let codeNum = 5001; while (used.has(codeNum)) codeNum++;
+          coa = await tx.chartAccount.create({ data: { userId, code: coaCode || String(codeNum), name: coaName, type: 'EXPENSE' as any, normalBalance: 'DEBIT' as any, isActive: true } });
+        }
+        if (!coa || coa.type !== 'EXPENSE') continue;
         const periodUnit = (row.periodUnit || 'MONTH') as any;
         const periodValue = Math.max(1, Math.floor(Number(row.periodValue || 1)));
-        const name = (row.name || row.categoryName || '').trim() || row.categoryName.trim();
-        const existing = await tx.budget.findFirst({ where: { userId, name: { equals: name, mode: 'insensitive' as any }, categoryId: catId, periodUnit, periodValue } as any });
+        const name = (row.name || coaName || coa.name || '').trim() || coa.name;
+        const existing = await tx.budget.findFirst({ where: { userId, name: { equals: name, mode: 'insensitive' as any }, chartAccountId: coa.id, periodUnit, periodValue } as any });
         if (existing) {
           await tx.budget.update({ where: { id: existing.id }, data: { amount: amount as any } });
         } else {
           await tx.budget.create({
-            data: { userId, name, categoryId: catId, periodUnit, periodValue, amount: amount as any, status: 'ON_TRACK' as any },
+            data: { userId, name, chartAccountId: coa.id, periodUnit, periodValue, amount: amount as any, status: 'ON_TRACK' as any },
           });
         }
       }

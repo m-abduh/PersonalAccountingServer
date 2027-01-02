@@ -126,7 +126,6 @@ model User {
   createdAt        DateTime       @default(now()) @map("created_at")
   updatedAt        DateTime       @updatedAt @map("updated_at")
   accounts         Account[]
-  categories       Category[]
   transactions     Transaction[]
   budgets          Budget[]
   assets           Asset[]
@@ -157,65 +156,49 @@ model Account {
   @@map("accounts")
 }
 
-model Category {
-  id           String          @id @default(cuid())
-  userId       String          @map("user_id")
-  name         String
-  kind         TransactionType
-  isSystem     Boolean         @default(false) @map("is_system")
-  createdAt    DateTime        @default(now()) @map("created_at")
-  updatedAt    DateTime        @updatedAt @map("updated_at")
-  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  transactions Transaction[]
-  budgets      Budget[]
-
-  @@unique([userId, name, kind])
-  @@index([userId])
-  @@map("categories")
-}
 
 model Transaction {
-  id          String            @id @default(cuid())
-  userId      String            @map("user_id")
-  accountId   String            @map("account_id")
-  toAccountId String?           @map("to_account_id")
-  categoryId  String?           @map("category_id")
-  type        TransactionType
-  amount      Decimal           @db.Decimal(18, 2)
-  date        DateTime          @db.Date
-  description String
-  note        String?
-  status      TransactionStatus @default(POSTED)
-  ref         String?
-  createdAt   DateTime          @default(now()) @map("created_at")
-  updatedAt   DateTime          @updatedAt @map("updated_at")
-  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  account     Account           @relation("AccountTransactions", fields: [accountId], references: [id], onDelete: Restrict)
-  toAccount   Account?          @relation("TransferToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
-  category    Category?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  id             String            @id @default(cuid())
+  userId         String            @map("user_id")
+  accountId      String            @map("account_id")
+  toAccountId    String?           @map("to_account_id")
+  chartAccountId String?           @map("chart_account_id")
+  type           TransactionType
+  amount         Decimal           @db.Decimal(18, 2)
+  date           DateTime          @db.Date
+  description    String
+  note           String?
+  status         TransactionStatus @default(POSTED)
+  ref            String?
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account        Account           @relation("AccountTransactions", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount      Account?          @relation("TransferToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
+  chartAccount   ChartAccount?     @relation(fields: [chartAccountId], references: [id], onDelete: SetNull)
 
   @@index([userId, date])
   @@index([userId, accountId])
-  @@index([userId, categoryId])
+  @@index([userId, chartAccountId])
   @@map("transactions")
 }
 
 model Budget {
-  id          String           @id @default(cuid())
-  userId      String           @map("user_id")
-  name        String           @default("") @map("name")
-  categoryId  String           @map("category_id")
-  periodUnit  BudgetPeriodUnit @default(MONTH) @map("period_unit")
-  periodValue Int              @default(1) @map("period_value")
-  amount      Decimal          @map("amount") @db.Decimal(18, 2)
-  status      BudgetStatus @default(ON_TRACK)
-  createdAt   DateTime         @default(now()) @map("created_at")
-  updatedAt   DateTime         @updatedAt @map("updated_at")
-  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  category    Category         @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  id             String           @id @default(cuid())
+  userId         String           @map("user_id")
+  name           String           @default("") @map("name")
+  chartAccountId String           @map("chart_account_id")
+  periodUnit     BudgetPeriodUnit @default(MONTH) @map("period_unit")
+  periodValue    Int              @default(1) @map("period_value")
+  amount         Decimal          @map("amount") @db.Decimal(18, 2)
+  status         BudgetStatus     @default(ON_TRACK)
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chartAccount   ChartAccount     @relation(fields: [chartAccountId], references: [id], onDelete: Cascade)
 
   @@index([userId])
-  @@index([userId, categoryId])
+  @@index([userId, chartAccountId])
   @@map("budgets")
 }
 
@@ -276,6 +259,8 @@ model ChartAccount {
   createdAt     DateTime      @default(now()) @map("created_at")
   updatedAt     DateTime      @updatedAt @map("updated_at")
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions  Transaction[]
+  budgets       Budget[]
 
   @@unique([userId, code])
   @@index([userId])

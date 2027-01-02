@@ -25,10 +25,12 @@ export const setupSchema = z.object({
   categories: z.array(z.object({
     name: z.string().trim().min(1).max(120),
     kind: txKind,
-  })).default([]),
+  })).default([]), // legacy; ignored (COA is master data)
   budgets: z.array(z.object({
     name: z.string().trim().min(1).max(120).optional(),
-    categoryName: z.string().trim().min(1).max(120),
+    chartAccountCode: z.string().trim().min(1).max(20).optional(),
+    chartAccountName: z.string().trim().min(1).max(120).optional(),
+    categoryName: z.string().trim().min(1).max(120).optional(), // legacy alias
     amount: z.coerce.number().nonnegative(),
     periodUnit: budgetPeriodUnit.default('MONTH'),
     periodValue: z.coerce.number().int().min(1).max(365).default(1),

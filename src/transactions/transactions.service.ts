@@ -19,11 +19,11 @@ function mapTx(t: {
   amount: Prisma.Decimal | number;
   accountId: string;
   toAccountId: string | null;
-  categoryId: string | null;
+  chartAccountId: string | null;
   createdAt: Date;
   account: { name: string } | null;
   toAccount: { name: string } | null;
-  category: { name: string } | null;
+  chartAccount: { name: string; type: string } | null;
 }) {
   return {
     id: t.id,
@@ -38,8 +38,10 @@ function mapTx(t: {
     account: t.account?.name ?? null,
     toAccountId: t.toAccountId,
     toAccount: t.toAccount?.name ?? null,
-    categoryId: t.categoryId,
-    category: t.category?.name ?? null,
+    chartAccountId: t.chartAccountId,
+    categoryId: t.chartAccountId,
+    chartAccount: t.chartAccount?.name ?? null,
+    category: t.chartAccount?.name ?? null,
     createdAt: t.createdAt,
   };
 }
@@ -51,7 +53,7 @@ export class TransactionsService {
   async findAll(userId: string) {
     const rows = await this.prisma.transaction.findMany({
       where: { userId },
-      include: { account: true, toAccount: true, category: true },
+      include: { account: true, toAccount: true, chartAccount: true },
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     });
     return rows.map(mapTx);
@@ -61,24 +63,26 @@ export class TransactionsService {
     if (dto.type === 'TRANSFER') {
       if (!dto.toAccountId) throw new BadRequestException('toAccountId is required for transfer');
       if (dto.toAccountId === dto.accountId) throw new BadRequestException('Transfer accounts must differ');
-      return { ...dto, amount: -Math.abs(dto.amount), categoryId: dto.categoryId ?? null };
+      return { ...dto, amount: -Math.abs(dto.amount), chartAccountId: dto.chartAccountId ?? dto.categoryId ?? null };
     }
     if (dto.type === 'EXPENSE') {
-      return { ...dto, amount: -Math.abs(dto.amount), toAccountId: null };
+      return { ...dto, amount: -Math.abs(dto.amount), toAccountId: null, chartAccountId: dto.chartAccountId ?? dto.categoryId ?? null };
     }
-    return { ...dto, amount: Math.abs(dto.amount), toAccountId: null };
+    return { ...dto, amount: Math.abs(dto.amount), toAccountId: null, chartAccountId: dto.chartAccountId ?? dto.categoryId ?? null };
   }
 
-  private async validateRefs(userId: string, data: { accountId: string; toAccountId?: string | null; categoryId?: string | null }) {
+  private async validateRefs(userId: string, data: { accountId: string; toAccountId?: string | null; chartAccountId?: string | null; type?: string }) {
     const account = await this.prisma.account.findFirst({ where: { id: data.accountId, userId } });
     if (!account) throw new BadRequestException('Invalid account');
     if (data.toAccountId) {
       const to = await this.prisma.account.findFirst({ where: { id: data.toAccountId, userId } });
       if (!to) throw new BadRequestException('Invalid destination account');
     }
-    if (data.categoryId) {
-      const cat = await this.prisma.category.findFirst({ where: { id: data.categoryId, userId } });
-      if (!cat) throw new BadRequestException('Invalid category');
+    if (data.chartAccountId) {
+      const coa = await this.prisma.chartAccount.findFirst({ where: { id: data.chartAccountId, userId } });
+      if (!coa) throw new BadRequestException('Invalid chart account');
+      if (data.type === 'INCOME' && coa.type !== 'INCOME') throw new BadRequestException('Income transaction must use an INCOME chart account');
+      if (data.type === 'EXPENSE' && coa.type !== 'EXPENSE') throw new BadRequestException('Expense transaction must use an EXPENSE chart account');
     }
   }
 
@@ -93,7 +97,7 @@ export class TransactionsService {
         userId,
         accountId: data.accountId,
         toAccountId: data.toAccountId ?? null,
-        categoryId: data.categoryId ?? null,
+        chartAccountId: data.chartAccountId ?? null,
         type: data.type,
         amount: data.amount,
         date: new Date(data.date),
@@ -102,7 +106,7 @@ export class TransactionsService {
         status: data.status ?? 'POSTED',
         ref,
       },
-      include: { account: true, toAccount: true, category: true },
+      include: { account: true, toAccount: true, chartAccount: true },
     });
     return mapTx(created);
   }
@@ -114,7 +118,7 @@ export class TransactionsService {
     const merged: CreateTransactionDto = {
       accountId: dto.accountId ?? exists.accountId,
       toAccountId: dto.toAccountId === undefined ? exists.toAccountId : dto.toAccountId,
-      categoryId: dto.categoryId === undefined ? exists.categoryId : dto.categoryId,
+      chartAccountId: (dto as any).chartAccountId === undefined ? ((dto as any).categoryId === undefined ? exists.chartAccountId : (dto as any).categoryId) : (dto as any).chartAccountId,
       type: (dto.type ?? exists.type) as CreateTransactionDto['type'],
       amount: dto.amount ?? Math.abs(n(exists.amount)),
       date: dto.date ?? exists.date.toISOString().slice(0, 10),
@@ -130,7 +134,7 @@ export class TransactionsService {
       data: {
         accountId: data.accountId,
         toAccountId: data.toAccountId ?? null,
-        categoryId: data.categoryId ?? null,
+        chartAccountId: data.chartAccountId ?? null,
         type: data.type,
         amount: data.amount,
         date: new Date(data.date),
@@ -138,7 +142,7 @@ export class TransactionsService {
         note: data.note ?? null,
         status: data.status ?? 'POSTED',
       },
-      include: { account: true, toAccount: true, category: true },
+      include: { account: true, toAccount: true, chartAccount: true },
     });
     return mapTx(updated);
   }
