@@ -73,7 +73,8 @@ export class AiService {
     ]);
     const locale = (input.localeHint === 'id' || input.localeHint === 'en' ? input.localeHint : (user?.locale === 'id' ? 'id' : 'en')) as 'id' | 'en';
     const currency = String(user?.baseCurrency || 'IDR').toUpperCase();
-    const accounts = ((dash as any).accounts || []).map((a: any) => ({ id: String(a.id), name: String(a.name) }));
+    const accounts = (((dash as any).chartAccounts || []).filter((a: any) => a.type === 'ASSET' && (a.isPaymentAccount === true || a.isPaymentAccount === undefined))
+      .map((a: any) => ({ id: String(a.id), name: String(a.name) })));
     const chartAccounts = ((dash as any).chartAccounts || ((dash as any).categories || []))
       .filter((c: any) => (c.type === input.type) || (c.kind === input.type))
       .map((c: any) => ({ id: String(c.id), name: String(c.name), type: c.type || c.kind }));
@@ -93,7 +94,7 @@ export class AiService {
       currency,
       type: input.type,
       today: new Date().toISOString().slice(0, 10),
-      accounts: accounts.map((a: any) => a.name),
+      paymentAccounts: accounts.map((a: any) => a.name),
       chartAccounts: categories.map((c: any) => c.name),
       text: input.text,
     };

@@ -72,11 +72,13 @@ export class TransactionsService {
   }
 
   private async validateRefs(userId: string, data: { accountId: string; toAccountId?: string | null; chartAccountId?: string | null; type?: string }) {
-    const account = await this.prisma.account.findFirst({ where: { id: data.accountId, userId } });
+    const account = await this.prisma.chartAccount.findFirst({ where: { id: data.accountId, userId } as any });
     if (!account) throw new BadRequestException('Invalid account');
+    if ((account as any).type !== 'ASSET') throw new BadRequestException('Payment account must be an ASSET COA account');
     if (data.toAccountId) {
-      const to = await this.prisma.account.findFirst({ where: { id: data.toAccountId, userId } });
+      const to = await this.prisma.chartAccount.findFirst({ where: { id: data.toAccountId, userId } as any });
       if (!to) throw new BadRequestException('Invalid destination account');
+      if ((to as any).type !== 'ASSET') throw new BadRequestException('Destination account must be an ASSET COA account');
     }
     if (data.chartAccountId) {
       const coa = await this.prisma.chartAccount.findFirst({ where: { id: data.chartAccountId, userId } });

@@ -6,6 +6,10 @@ export const createCoaSchema = z.object({
   type: z.enum(['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE']),
   normalBalance: z.enum(['DEBIT', 'CREDIT']),
   isActive: z.boolean().default(true),
+  accountKind: z.enum(['BANK', 'CASH', 'E_WALLET', 'OTHER']).optional().nullable(),
+  currency: z.string().min(1).max(10).optional().default('IDR'),
+  openingBalance: z.coerce.number().optional().default(0),
+  isPaymentAccount: z.boolean().optional().default(false),
 });
 
 export type CreateCoaDto = z.infer<typeof createCoaSchema>;

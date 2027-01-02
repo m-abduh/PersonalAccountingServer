@@ -125,7 +125,6 @@ model User {
   setupFocus       String?        @map("setup_focus")
   createdAt        DateTime       @default(now()) @map("created_at")
   updatedAt        DateTime       @updatedAt @map("updated_at")
-  accounts         Account[]
   transactions     Transaction[]
   budgets          Budget[]
   assets           Asset[]
@@ -137,24 +136,7 @@ model User {
   @@map("users")
 }
 
-model Account {
-  id             String        @id @default(cuid())
-  userId         String        @map("user_id")
-  name           String
-  type           AccountType
-  currency       String        @default("IDR")
-  openingBalance Decimal       @default(0) @map("opening_balance") @db.Decimal(18, 2)
-  status         AccountStatus @default(ACTIVE)
-  createdAt      DateTime      @default(now()) @map("created_at")
-  updatedAt      DateTime      @updatedAt @map("updated_at")
-  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  transactions   Transaction[] @relation("AccountTransactions")
-  transferIns    Transaction[] @relation("TransferToAccount")
 
-  @@unique([userId, name])
-  @@index([userId])
-  @@map("accounts")
-}
 
 
 model Transaction {
@@ -173,9 +155,9 @@ model Transaction {
   createdAt      DateTime          @default(now()) @map("created_at")
   updatedAt      DateTime          @updatedAt @map("updated_at")
   user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  account        Account           @relation("AccountTransactions", fields: [accountId], references: [id], onDelete: Restrict)
-  toAccount      Account?          @relation("TransferToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
-  chartAccount   ChartAccount?     @relation(fields: [chartAccountId], references: [id], onDelete: SetNull)
+  account        ChartAccount      @relation("AccountTransactions", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount      ChartAccount?     @relation("TransferToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
+  chartAccount   ChartAccount?     @relation("CategoryTransactions", fields: [chartAccountId], references: [id], onDelete: SetNull)
 
   @@index([userId, date])
   @@index([userId, accountId])
@@ -249,18 +231,24 @@ enum NormalBalance {
 }
 
 model ChartAccount {
-  id            String        @id @default(cuid())
-  userId        String        @map("user_id")
-  code          String
-  name          String
-  type          CoaType
-  normalBalance NormalBalance @map("normal_balance")
-  isActive      Boolean       @default(true) @map("is_active")
-  createdAt     DateTime      @default(now()) @map("created_at")
-  updatedAt     DateTime      @updatedAt @map("updated_at")
-  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  transactions  Transaction[]
-  budgets       Budget[]
+  id              String        @id @default(cuid())
+  userId          String        @map("user_id")
+  code            String
+  name            String
+  type            CoaType
+  normalBalance   NormalBalance @map("normal_balance")
+  isActive        Boolean       @default(true) @map("is_active")
+  accountKind     AccountType?  @map("account_kind")
+  currency        String        @default("IDR")
+  openingBalance  Decimal       @default(0) @map("opening_balance") @db.Decimal(18, 2)
+  isPaymentAccount Boolean      @default(false) @map("is_payment_account")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions    Transaction[] @relation("CategoryTransactions")
+  paymentTransactions Transaction[] @relation("AccountTransactions")
+  transferIns     Transaction[] @relation("TransferToAccount")
+  budgets         Budget[]
 
   @@unique([userId, code])
   @@index([userId])

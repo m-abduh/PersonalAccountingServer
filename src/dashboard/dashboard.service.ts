@@ -16,8 +16,7 @@ export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
   async get(userId: string) {
-    const [accounts, transactions, assets, liabilities, budgets, chartAccounts] = await Promise.all([
-      this.prisma.account.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
+    const [transactions, assets, liabilities, budgets, chartAccounts] = await Promise.all([
       this.prisma.transaction.findMany({
         where: { userId },
         include: { account: true, toAccount: true, chartAccount: true },
@@ -28,9 +27,10 @@ export class DashboardService {
       this.prisma.budget.findMany({ where: { userId }, include: { chartAccount: true }, orderBy: { createdAt: 'asc' } }),
       this.prisma.chartAccount.findMany({ where: { userId }, orderBy: [{ code: 'asc' }] }).catch(() => []),
     ]);
-    const categories = chartAccounts.map((c) => ({ id: c.id, name: c.name, kind: c.type === 'INCOME' ? 'INCOME' : c.type === 'EXPENSE' ? 'EXPENSE' : 'TRANSFER', type: c.type, code: c.code, normalBalance: c.normalBalance, isActive: c.isActive }));
+    const categories = chartAccounts.map((c: any) => ({ id: c.id, name: c.name, kind: c.type === 'INCOME' ? 'INCOME' : c.type === 'EXPENSE' ? 'EXPENSE' : 'TRANSFER', type: c.type, code: c.code, normalBalance: c.normalBalance, isActive: c.isActive, isPaymentAccount: !!c.isPaymentAccount, accountKind: c.accountKind ?? null, currency: c.currency ?? 'IDR', openingBalance: n(c.openingBalance) }));
 
-    const accountBalances = accounts.map((a) => {
+    const paymentAccounts = chartAccounts.filter((a: any) => a.type === 'ASSET' && a.isPaymentAccount);
+    const accountBalances = paymentAccounts.map((a: any) => {
       const movement = transactions
         .filter((t) => t.accountId === a.id)
         .reduce((s, t) => s + n(t.amount), 0);
@@ -40,11 +40,11 @@ export class DashboardService {
       return {
         id: a.id,
         name: a.name,
-        type: a.type,
-        currency: a.currency,
-        openingBalance: n(a.openingBalance),
-        status: a.status,
-        balance: n(a.openingBalance) + movement + transferIn,
+        type: a.accountKind || 'OTHER',
+        currency: a.currency || 'IDR',
+        openingBalance: n((a as any).openingBalance),
+        status: a.isActive ? 'ACTIVE' : 'INACTIVE',
+        balance: n((a as any).openingBalance) + movement + transferIn,
       };
     });
 

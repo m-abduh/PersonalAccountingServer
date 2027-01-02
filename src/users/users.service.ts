@@ -223,24 +223,34 @@ export class UsersService {
         }
       }
 
-      // Accounts (dedupe by name)
+      // Payment accounts (COA ASSET master data, dedupe by name)
       const acctSeen = new Set<string>();
       for (const row of dto.accounts) {
         const name = row.name.trim();
         const k = key(name);
         if (!name || acctSeen.has(k)) continue;
         acctSeen.add(k);
-        const existing = await tx.account.findFirst({ where: { userId, name: { equals: name, mode: 'insensitive' as any } } });
-        if (existing) continue;
-        await tx.account.create({
+        const existing: any = await tx.chartAccount.findFirst({ where: { userId, type: 'ASSET' as any, name: { equals: name, mode: 'insensitive' as any } } as any });
+        if (existing) {
+          await tx.chartAccount.update({ where: { id: existing.id }, data: { isPaymentAccount: true, accountKind: row.type as any, currency: (row.currency || dto.profile.baseCurrency || 'IDR').trim(), openingBalance: Number(row.openingBalance ?? 0) as any, isActive: true } as any });
+          continue;
+        }
+        const last = await tx.chartAccount.findMany({ where: { userId, type: 'ASSET' as any }, select: { code: true } as any });
+        const used = new Set(last.map((x: any) => Number(String(x.code).trim())).filter((n: number) => Number.isInteger(n) && n >= 1001 && n < 2000));
+        let codeNum = 1101; while (used.has(codeNum)) codeNum++;
+        await tx.chartAccount.create({
           data: {
             userId,
+            code: String(codeNum),
             name,
-            type: row.type as any,
+            type: 'ASSET' as any,
+            normalBalance: 'DEBIT' as any,
+            isActive: true,
+            accountKind: row.type as any,
             currency: (row.currency || dto.profile.baseCurrency || 'IDR').trim(),
             openingBalance: Number(row.openingBalance ?? 0) as any,
-            status: 'ACTIVE' as any,
-          },
+            isPaymentAccount: true,
+          } as any,
         });
       }
 
