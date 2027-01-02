@@ -78,8 +78,10 @@ export class AuthController {
     const token = this.auth.signToken(user);
     res.cookie('pa_token', token, this.auth.cookieOptions());
     const role = (user as { role?: string }).role;
+    const setupCompleted = (user as { setupCompleted?: boolean }).setupCompleted !== false;
     const adminDest = nextCookie && nextCookie.startsWith('/admin') ? nextCookie : '/admin/dashboard';
-    const next = role === 'ADMIN' && intent === 'admin' ? adminDest : (nextCookie || '/dashboard');
+    const fallback = !setupCompleted ? `/setup${nextCookie ? `?next=${encodeURIComponent(nextCookie)}` : ''}` : (nextCookie || '/dashboard');
+    const next = role === 'ADMIN' && intent === 'admin' ? adminDest : fallback;
     res.redirect(`${clientUrl}${next}`);
   }
 

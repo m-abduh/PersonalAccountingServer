@@ -150,15 +150,25 @@ export class DashboardService {
         return a.dueDate.localeCompare(b.dueDate);
       });
 
-    const budgetRows = budgets.map((b) => {
+    const budgetRows = budgets.map((b: any) => {
+      const unit = b.periodUnit || 'MONTH';
+      const val = Math.max(1, Number(b.periodValue || 1));
+      const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      if (unit === 'DAY') start.setUTCDate(start.getUTCDate() - (val - 1));
+      else if (unit === 'WEEK') start.setUTCDate(start.getUTCDate() - ((val * 7) - 1));
+      else if (unit === 'MONTH') start.setUTCMonth(start.getUTCMonth() - (val - 1), 1);
+      else start.setUTCFullYear(start.getUTCFullYear() - (val - 1), 0, 1);
       const spent = expenseTx
-        .filter((t) => t.categoryId === b.categoryId && monthKey(new Date(t.date)) === curKey)
+        .filter((t) => t.categoryId === b.categoryId && new Date(t.date) >= start && new Date(t.date) <= now)
         .reduce((s, t) => s + Math.abs(n(t.amount)), 0);
+      const period = `${val} ${String(unit).toLowerCase()}${val > 1 ? 's' : ''}`;
       return {
         id: b.id,
         category: b.category.name,
         categoryId: b.categoryId,
-        period: b.period,
+        period,
+        periodUnit: unit,
+        periodValue: val,
         budget: n(b.amount),
         amount: n(b.amount),
         spent,

@@ -29,9 +29,11 @@ enum TransactionStatus {
   DRAFT
 }
 
-enum BudgetPeriod {
-  MONTHLY
-  YEARLY
+enum BudgetPeriodUnit {
+  DAY
+  WEEK
+  MONTH
+  YEAR
 }
 
 enum BudgetStatus {
@@ -119,6 +121,8 @@ model User {
   dateFormat       String         @default("DD/MM/YYYY") @map("date_format")
   numberFormat     String         @default("1.234,56") @map("number_format")
   locale           String         @default("en")
+  setupCompleted   Boolean        @default(false) @map("setup_completed")
+  setupFocus       String?        @map("setup_focus")
   createdAt        DateTime       @default(now()) @map("created_at")
   updatedAt        DateTime       @updatedAt @map("updated_at")
   accounts         Account[]
@@ -197,18 +201,19 @@ model Transaction {
 }
 
 model Budget {
-  id         String       @id @default(cuid())
-  userId     String       @map("user_id")
-  categoryId String       @map("category_id")
-  period     BudgetPeriod @default(MONTHLY)
-  amount     Decimal      @map("amount") @db.Decimal(18, 2)
-  status     BudgetStatus @default(ON_TRACK)
-  createdAt  DateTime     @default(now()) @map("created_at")
-  updatedAt  DateTime     @updatedAt @map("updated_at")
-  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  category   Category     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  id          String           @id @default(cuid())
+  userId      String           @map("user_id")
+  categoryId  String           @map("category_id")
+  periodUnit  BudgetPeriodUnit @default(MONTH) @map("period_unit")
+  periodValue Int              @default(1) @map("period_value")
+  amount      Decimal          @map("amount") @db.Decimal(18, 2)
+  status      BudgetStatus @default(ON_TRACK)
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category    Category         @relation(fields: [categoryId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, categoryId, period])
+  @@unique([userId, categoryId, periodUnit, periodValue])
   @@index([userId])
   @@map("budgets")
 }

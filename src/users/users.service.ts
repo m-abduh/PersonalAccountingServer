@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { UpdateUserDto } from './dto/update-user.dto.js';
+import type { SetupDto } from './dto/setup.dto.js';
 
 const userSelect = {
   id: true,
@@ -15,11 +17,22 @@ const userSelect = {
   dateFormat: true,
   numberFormat: true,
   locale: true,
+  setupCompleted: true,
+  setupFocus: true,
 } as const;
 
 function daysBetween(a: Date, b: Date) {
   const ms = 24 * 60 * 60 * 1000;
   return Math.floor((b.getTime() - a.getTime()) / ms);
+}
+
+function key(v: string) { return v.trim().toLowerCase(); }
+function cleanStr(v: string | undefined | null) { const s = (v ?? '').trim(); return s || undefined; }
+function parseDate(value?: string) {
+  if (!value) return undefined;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return d;
 }
 
 @Injectable()
@@ -158,5 +171,128 @@ export class UsersService {
 
   update(userId: string, data: UpdateUserDto) {
     return this.prisma.user.update({ where: { id: userId }, data, select: userSelect });
+  }
+
+  async setup(userId: string, dto: SetupDto) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`setup:${userId}`}))`;
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { id: true, setupCompleted: true } });
+      if (!user) throw new BadRequestException('User not found');
+      if (user.setupCompleted) throw new BadRequestException('Setup already completed');
+
+      // Chart of accounts (dedupe by code)
+      const coaSeen = new Set<string>();
+      for (const row of dto.chartAccounts) {
+        const code = row.code.trim();
+        const k = code.toLowerCase();
+        if (!code || coaSeen.has(k)) continue;
+        coaSeen.add(k);
+        await tx.chartAccount.upsert({
+          where: { userId_code: { userId, code } },
+          update: { name: row.name.trim(), type: row.type as any, normalBalance: row.normalBalance as any, isActive: true },
+          create: { userId, code, name: row.name.trim(), type: row.type as any, normalBalance: row.normalBalance as any, isActive: true },
+        });
+      }
+
+      // Categories (dedupe by kind+name)
+      const catSeen = new Set<string>();
+      const categoryIdByKey = new Map<string, string>();
+      for (const row of dto.categories) {
+        const name = row.name.trim();
+        const k = `${row.kind}:${key(name)}`;
+        if (!name || catSeen.has(k)) continue;
+        catSeen.add(k);
+        const existing = await tx.category.findFirst({ where: { userId, kind: row.kind as any, name: { equals: name, mode: 'insensitive' as any } } });
+        const cat = existing ?? await tx.category.create({ data: { userId, name, kind: row.kind as any } });
+        categoryIdByKey.set(k, cat.id);
+      }
+
+      // Budgets (only for selected categories with amount > 0)
+      const budgetSeen = new Set<string>();
+      for (const row of dto.budgets) {
+        const amount = Number(row.amount ?? 0);
+        if (!(amount > 0)) continue;
+        const catId = categoryIdByKey.get(`EXPENSE:${key(row.categoryName)}`);
+        if (!catId) continue;
+        const periodUnit = (row.periodUnit || 'MONTH') as any;
+        const periodValue = Math.max(1, Math.floor(Number(row.periodValue || 1)));
+        const bKey = `${catId}:${periodUnit}:${periodValue}`;
+        if (budgetSeen.has(bKey)) continue;
+        budgetSeen.add(bKey);
+        await tx.budget.upsert({
+          where: { userId_categoryId_periodUnit_periodValue: { userId, categoryId: catId, periodUnit, periodValue } },
+          update: { amount: amount as any },
+          create: { userId, categoryId: catId, periodUnit, periodValue, amount: amount as any, status: 'ON_TRACK' as any },
+        });
+      }
+
+      // Accounts (dedupe by name)
+      const acctSeen = new Set<string>();
+      for (const row of dto.accounts) {
+        const name = row.name.trim();
+        const k = key(name);
+        if (!name || acctSeen.has(k)) continue;
+        acctSeen.add(k);
+        const existing = await tx.account.findFirst({ where: { userId, name: { equals: name, mode: 'insensitive' as any } } });
+        if (existing) continue;
+        await tx.account.create({
+          data: {
+            userId,
+            name,
+            type: row.type as any,
+            currency: (row.currency || dto.profile.baseCurrency || 'IDR').trim(),
+            openingBalance: Number(row.openingBalance ?? 0) as any,
+            status: 'ACTIVE' as any,
+          },
+        });
+      }
+
+      // Assets
+      for (const row of dto.assets) {
+        const name = row.name.trim();
+        if (!name) continue;
+        await tx.asset.create({
+          data: {
+            userId,
+            name,
+            category: (row.category || 'General').trim(),
+            currentValue: Number(row.currentValue ?? 0) as any,
+            note: cleanStr(row.note),
+            status: 'ACTIVE' as any,
+          },
+        });
+      }
+
+      // Liabilities (optional)
+      for (const row of dto.liabilities) {
+        const name = row.name.trim();
+        if (!name) continue;
+        await tx.liability.create({
+          data: {
+            userId,
+            name,
+            type: row.type as any,
+            outstanding: Number(row.outstanding ?? 0) as any,
+            dueDate: parseDate(row.dueDate),
+            status: 'ACTIVE' as any,
+          },
+        });
+      }
+
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          name: dto.profile.name.trim(),
+          workspaceName: dto.profile.workspaceName.trim(),
+          baseCurrency: dto.profile.baseCurrency.trim(),
+          locale: dto.profile.locale,
+          timezone: dto.profile.timezone.trim(),
+          setupCompleted: true,
+          setupFocus: dto.focus.trim(),
+        },
+      });
+
+      return { ok: true };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 }

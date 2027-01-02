@@ -90,7 +90,7 @@ export class AuthService {
   getUser(userId: string) {
     return this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, email: true, name: true, avatarUrl: true, role: true, workspaceName: true, baseCurrency: true, timezone: true, fiscalYearStart: true, dateFormat: true, numberFormat: true, locale: true },
+      select: { id: true, email: true, name: true, avatarUrl: true, role: true, workspaceName: true, baseCurrency: true, timezone: true, fiscalYearStart: true, dateFormat: true, numberFormat: true, locale: true, setupCompleted: true, setupFocus: true },
     });
   }
 
